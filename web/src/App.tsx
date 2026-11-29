@@ -70,7 +70,7 @@ export default function App() {
   const [uploadPct, setUploadPct] = useState<number | null>(null)
   const [dragOver, setDragOver] = useState(false)
   const [sttKeywords, setSttKeywords] = useState('')
-  const [directionMode, setDirectionMode] = useState<'auto' | 'manual'>('auto')
+  const [directionMode, setDirectionMode] = useState<'auto' | 'manual'>('manual')
   const [uploadStyle, setUploadStyle] = useState('2d_cartoon')
   const [animationMode, setAnimationMode] = useState<'procedural' | 'ai_video'>('procedural')
   const [aspectRatio, setAspectRatio] = useState<'9:16' | '16:9' | '1:1'>('9:16')
@@ -436,8 +436,8 @@ export default function App() {
                   value={directionMode}
                   onChange={(e) => setDirectionMode(e.target.value as 'auto' | 'manual')}
                 >
-                  <option value="auto">AI Auto-Direct (AI decides when to animate vs raw video)</option>
-                  <option value="manual">Manual Timeline (Filmora-style: you select ranges + prompts)</option>
+                  <option value="manual">Manual Timeline (Transcribe first, then you pick animation ranges)</option>
+                  <option value="auto">AI Auto-Direct (AI decides everything automatically)</option>
                 </select>
               </label>
 
@@ -602,21 +602,27 @@ export default function App() {
 
           {tab === 'storyboard' && (
             <div>
-              <TimelineEditor
-                jobID={jobID}
-                stage={stages?.stage || jobStatus?.stage || ''}
-                inputKey={jobStatus?.input_key}
-                durationSec={jobStatus?.metadata?.duration_sec || 0}
-                transcript={transcriptDoc}
-                scenes={scenes}
-                onConfirmed={() => {
-                  api.getStages(jobID).then(setStages).catch(() => {})
-                }}
-                onRefineScene={handleRefineScene}
-                onReRender={handleReRender}
-                busyScene={busyScene}
-                rerendering={rerendering}
-              />
+              {transcriptDoc || scenes.length > 0 || stages?.stage === 'awaiting_timeline' ? (
+                <TimelineEditor
+                  jobID={jobID}
+                  stage={stages?.stage || jobStatus?.stage || ''}
+                  inputKey={jobStatus?.input_key}
+                  durationSec={jobStatus?.metadata?.duration_sec || transcriptDoc?.transcript.duration || 0}
+                  transcript={transcriptDoc}
+                  scenes={scenes}
+                  onConfirmed={() => {
+                    api.getStages(jobID).then(setStages).catch(() => {})
+                  }}
+                  onRefineScene={handleRefineScene}
+                  onReRender={handleReRender}
+                  busyScene={busyScene}
+                  rerendering={rerendering}
+                />
+              ) : (
+                <div className="card muted" style={{ marginBottom: 16 }}>
+                  Extracting audio and generating transcript... Timeline Studio will open as soon as the transcript is ready.
+                </div>
+              )}
 
               <div className="card" style={{ marginBottom: 18 }}>
                 <div className="row" style={{ flexWrap: 'wrap' }}>

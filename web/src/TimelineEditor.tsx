@@ -93,11 +93,12 @@ function TimelineStudioInner({
   const [previewMode, setPreviewMode] = useState<'elah' | 'final'>('elah')
 
   const loadedJobRef = useRef<string>('')
+  const loadedTranscriptRef = useRef<string>('')
   const loadedScenesSigRef = useRef<string>('')
 
   const effectiveDur = useMemo(() => {
     const tDur = transcript?.transcript.duration || 0
-    return Math.max(durationSec, tDur, 10)
+    return Math.max(durationSec, tDur, 1)
   }, [durationSec, transcript])
 
   const rawVideoUrl = useMemo(() => {
@@ -115,7 +116,7 @@ function TimelineStudioInner({
     }
   }, [stage])
 
-  // Initialize Elah tracks & load raw presenter video + transcript captions once per job
+  // Initialize Elah tracks & load raw presenter video once per job (AI Animation Cutaways starts empty)
   useEffect(() => {
     if (!jobID || loadedJobRef.current === jobID) return
     loadedJobRef.current = jobID
@@ -145,33 +146,52 @@ function TimelineStudioInner({
         startFrame: 0,
         durationFrames: secondsToFrames(effectiveDur, FPS),
       })
-
-      if (transcript?.transcript.segments) {
-        for (const seg of transcript.transcript.segments) {
-          const sf = secondsToFrames(seg.start, FPS)
-          const df = Math.max(15, secondsToFrames(seg.end - seg.start, FPS))
-          engine.addClip({
-            type: 'text',
-            trackId: subTrack.id,
-            name: seg.text.slice(0, 28),
-            startFrame: sf,
-            durationFrames: df,
-            text: {
-              content: seg.text,
-              fontSize: 42,
-              color: '#ffffff',
-              textAlign: 'center',
-            },
-          })
-        }
-      }
     }, 'Initialize Reel Studio timeline')
 
     setRawTrackId(tRaw)
     setAnimTrackId(tAnim)
     setSubTrackId(tSub)
     setTimeout(() => timelineRef.current?.fitToWindow(), 120)
-  }, [jobID, engine, rawVideoUrl, effectiveDur, transcript])
+  }, [jobID, engine, rawVideoUrl, effectiveDur])
+
+  // Sync Raw Presenter duration & Subtitles track whenever transcript arrives
+  useEffect(() => {
+    if (!rawTrackId || !subTrackId || !transcript?.transcript.segments) return
+    const sig = `${jobID}:${transcript.transcript.segments.length}:${effectiveDur.toFixed(2)}`
+    if (loadedTranscriptRef.current === sig) return
+    loadedTranscriptRef.current = sig
+
+    engine.batch(() => {
+      const rawClips = engine.getClipsOnTrack(rawTrackId)
+      if (rawClips.length > 0) {
+        engine.trimClip(rawClips[0].id, rawTrackId, 0, secondsToFrames(effectiveDur, FPS))
+      }
+
+      const oldSubs = engine.getClipsOnTrack(subTrackId)
+      for (const c of oldSubs) {
+        engine.removeClip(c.id, subTrackId)
+      }
+      for (const seg of transcript.transcript.segments) {
+        const sf = secondsToFrames(seg.start, FPS)
+        const df = Math.max(15, secondsToFrames(seg.end - seg.start, FPS))
+        engine.addClip({
+          type: 'text',
+          trackId: subTrackId,
+          name: seg.text.slice(0, 28),
+          startFrame: sf,
+          durationFrames: df,
+          text: {
+            content: seg.text,
+            fontSize: 42,
+            color: '#ffffff',
+            textAlign: 'center',
+          },
+        })
+      }
+    }, 'Load transcript subtitles')
+
+    setTimeout(() => timelineRef.current?.fitToWindow(), 100)
+  }, [jobID, rawTrackId, subTrackId, transcript, effectiveDur, engine])
 
   // Sync generated storyboard scenes onto Track 2 when available
   useEffect(() => {
