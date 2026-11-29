@@ -58,6 +58,7 @@ export function TimelineEditor({
 }: TimelineEditorProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const timelineRef = useRef<HTMLDivElement>(null)
+  const justDraggedRef = useRef(false)
 
   const [currentTime, setCurrentTime] = useState(0)
   const [playing, setPlaying] = useState(false)
@@ -82,6 +83,7 @@ export function TimelineEditor({
 
   // 2-click AI range selection + Manual cutaway selections (starts empty!) + Undo/Redo
   const [pendingStart, setPendingStart] = useState<number | null>(null)
+  const [hoverTime, setHoverTime] = useState<number | null>(null)
   const [selections, setSelections] = useState<ManualTimelineSelection[]>([])
   const [undoStack, setUndoStack] = useState<ManualTimelineSelection[][]>([])
   const [redoStack, setRedoStack] = useState<ManualTimelineSelection[][]>([])
@@ -215,6 +217,7 @@ export function TimelineEditor({
     if (!subDragState || !transcript || !onTranscriptChange) return
     const onMove = (e: MouseEvent) => {
       if (!timelineRef.current) return
+      justDraggedRef.current = true
       const width = timelineRef.current.clientWidth || 1
       const deltaSec = ((e.clientX - subDragState.startX) / width) * effectiveDur
       const dur = subDragState.origEnd - subDragState.origStart
@@ -293,35 +296,53 @@ export function TimelineEditor({
     setSelectedSelIdx(updated.findIndex((x) => x.id === nextItem.id))
   }
 
+  // Clamp a [start, target] range against existing clips so two AI clips never overlap.
+  const clampRangeNoOverlap = (start: number, target: number, clips: ManualTimelineSelection[]): [number, number] => {
+    if (target >= start) {
+      let end = target
+      for (const c of clips) {
+        if (c.start_sec >= start - 0.05 && c.start_sec < end) {
+          end = Math.min(end, c.start_sec)
+        }
+      }
+      return [start, Math.max(start, end)]
+    }
+    let s = target
+    for (const c of clips) {
+      if (c.end_sec <= start + 0.05 && c.end_sec > s) {
+        s = Math.max(s, c.end_sec)
+      }
+    }
+    return [Math.min(s, start), start]
+  }
+
   // 2-click handler on Track 3 empty space: 1st click sets start, 2nd click sets end & opens prompt box
   // Allows adding multiple non-overlapping blue clips across the rest of the timeline.
   const handleTrack3Click = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (justDraggedRef.current) {
+      justDraggedRef.current = false
+      return
+    }
     const t = timeFromClientX(e.clientX)
     seekTo(t)
     if (!isSelecting) return
 
     if (pendingStart === null) {
+      const insideExisting = selections.some((c) => t >= c.start_sec && t <= c.end_sec)
+      if (insideExisting) return
       setPendingStart(t)
+      setHoverTime(t)
       setSelectedSelIdx(null)
     } else {
-      let s = Math.min(pendingStart, t)
-      let end = Math.max(pendingStart, t)
-      if (end < s + 0.5) end = Math.min(effectiveDur, s + 2.0)
-
-      // Clamp against existing clips so multiple clips never overlap
-      for (const existing of selections) {
-        if (s < existing.end_sec && end > existing.start_sec) {
-          if (pendingStart <= existing.start_sec) {
-            end = Math.min(end, existing.start_sec)
-          } else {
-            s = Math.max(s, existing.end_sec)
-          }
-        }
+      let [s, end] = clampRangeNoOverlap(pendingStart, t, selections)
+      if (end - s < 0.4 && Math.abs(t - pendingStart) < 0.2) {
+        [, end] = clampRangeNoOverlap(pendingStart, Math.min(effectiveDur, pendingStart + 2.0), selections)
       }
       if (end - s >= 0.4) {
         addSelectionAt(s, end, '')
       }
       setPendingStart(null)
+      setHoverTime(null)
     }
   }
 
@@ -354,25 +375,34 @@ export function TimelineEditor({
     if (!dragState) return
     const onMove = (e: MouseEvent) => {
       if (!timelineRef.current) return
+      justDraggedRef.current = true
       const width = timelineRef.current.clientWidth || 1
       const deltaSec = ((e.clientX - dragState.startX) / width) * effectiveDur
       const dur = dragState.origEnd - dragState.origStart
 
-      setSelections((prev) =>
-        prev.map((item, i) => {
+      setSelections((prev) => {
+        const others = prev.filter((_, i) => i !== dragState.idx)
+        return prev.map((item, i) => {
           if (i !== dragState.idx) return item
+          // Neighbor bounds so dragged/trimmed clips never overlap other AI clips
+          let minBound = 0
+          let maxBound = effectiveDur
+          for (const o of others) {
+            if (o.end_sec <= dragState.origStart + 0.05 && o.end_sec > minBound) minBound = o.end_sec
+            if (o.start_sec >= dragState.origEnd - 0.05 && o.start_sec < maxBound) maxBound = o.start_sec
+          }
           if (dragState.kind === 'move') {
-            const ns = Math.max(0, Math.min(effectiveDur - dur, dragState.origStart + deltaSec))
+            const ns = Math.max(minBound, Math.min(maxBound - dur, dragState.origStart + deltaSec))
             return { ...item, start_sec: Number(ns.toFixed(2)), end_sec: Number((ns + dur).toFixed(2)) }
           }
           if (dragState.kind === 'trim-left') {
-            const ns = Math.max(0, Math.min(item.end_sec - 0.4, dragState.origStart + deltaSec))
+            const ns = Math.max(minBound, Math.min(item.end_sec - 0.4, dragState.origStart + deltaSec))
             return { ...item, start_sec: Number(ns.toFixed(2)) }
           }
-          const ne = Math.min(effectiveDur, Math.max(item.start_sec + 0.4, dragState.origEnd + deltaSec))
+          const ne = Math.min(maxBound, Math.max(item.start_sec + 0.4, dragState.origEnd + deltaSec))
           return { ...item, end_sec: Number(ne.toFixed(2)) }
-        }),
-      )
+        })
+      })
     }
     const onUp = () => setDragState(null)
     window.addEventListener('mousemove', onMove)
@@ -685,10 +715,42 @@ export function TimelineEditor({
                     : `${scenes.length} scenes`}
                 </span>
               </div>
-              <div className="nle-track" onClick={handleTrack3Click}>
+              <div
+                className="nle-track"
+                onClick={handleTrack3Click}
+                onMouseMove={(e) => {
+                  if (pendingStart !== null && isSelecting) {
+                    setHoverTime(timeFromClientX(e.clientX))
+                  }
+                }}
+                onMouseLeave={() => {
+                  if (pendingStart !== null) setHoverTime(null)
+                }}
+              >
                 {pendingStart !== null && (
                   <div className="nle-pending-marker" style={{ left: `${(pendingStart / effectiveDur) * 100}%` }} />
                 )}
+                {pendingStart !== null && hoverTime !== null && (() => {
+                  const [ps, pe] = clampRangeNoOverlap(pendingStart, hoverTime, selections)
+                  const left = (ps / effectiveDur) * 100
+                  const width = Math.max(0.5, ((pe - ps) / effectiveDur) * 100)
+                  return (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        left: `${left}%`,
+                        width: `${width}%`,
+                        top: 3,
+                        bottom: 3,
+                        background: 'rgba(245, 158, 11, 0.38)',
+                        border: '2px dashed #fbbf24',
+                        borderRadius: 6,
+                        pointerEvents: 'none',
+                        zIndex: 5,
+                      }}
+                    />
+                  )
+                })()}
                 {isSelecting
                   ? selections.map((sel, idx) => {
                       const left = (sel.start_sec / effectiveDur) * 100
