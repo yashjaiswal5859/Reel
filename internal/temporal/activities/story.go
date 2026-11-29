@@ -371,7 +371,7 @@ func (a *StoryActivities) MergeManualSelections(ctx context.Context, input Manua
 				existingSB = prevDoc.Storyboard
 				for _, sc := range prevDoc.Storyboard.Scenes {
 					if sc.ImageKey != "" {
-						key := fmt.Sprintf("%.2f-%.2f-%s", sc.StartSec, sc.EndSec, sc.Prompt)
+						key := fmt.Sprintf("%.2f-%.2f", sc.StartSec, sc.EndSec)
 						existingByRange[key] = sc
 					}
 				}
@@ -397,8 +397,8 @@ func (a *StoryActivities) MergeManualSelections(ctx context.Context, input Manua
 				}
 				for i := range doc.Storyboard.Scenes {
 					sc := &doc.Storyboard.Scenes[i]
-					key := fmt.Sprintf("%.2f-%.2f-%s", sc.StartSec, sc.EndSec, sc.Prompt)
-					if prev, ok := existingByRange[key]; ok {
+					key := fmt.Sprintf("%.2f-%.2f", sc.StartSec, sc.EndSec)
+					if prev, ok := existingByRange[key]; ok && (sc.Prompt == "" || sc.Prompt == prev.Prompt) {
 						sc.ImageKey = prev.ImageKey
 						sc.RegenCount = prev.RegenCount
 						if sc.Description == "" {

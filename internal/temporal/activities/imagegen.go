@@ -236,6 +236,16 @@ func (a *ImageActivities) GenerateSceneImages(ctx context.Context, input ImageGe
 				Height:         h,
 				ReferenceURLs:  refs,
 			})
+			if err != nil && strings.Contains(err.Error(), "moderation_blocked") {
+				// Retry once with a gentle, family-friendly storybook fallback prompt so 1 moderation flag doesn't abort the job.
+				safePrompt := fmt.Sprintf("%s, cheerful family-friendly children's storybook illustration of a lush green jungle scene, warm sunlight, peaceful atmosphere", story.GetStylePreset(doc.Storyboard.Style).PromptDirective)
+				resp, err = a.ImageGen.Generate(subCtx, imagegen.GenerateRequest{
+					Prompt:         safePrompt,
+					NegativePrompt: neg,
+					Width:          w,
+					Height:         h,
+				})
+			}
 			if err != nil {
 				errOnce.Do(func() {
 					firstErr = fmt.Errorf("scene %s image: %w", scenes[idx].SceneID, err)
