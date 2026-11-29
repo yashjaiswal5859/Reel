@@ -479,11 +479,17 @@ export function TimelineEditor({
   }
 
   const activeSubtitle = useMemo(() => {
-    if (!transcript?.transcript.segments) return ''
-    const seg = transcript.transcript.segments.find(
-      (s) => currentTime >= s.start && currentTime <= s.end,
-    )
-    return seg?.text || ''
+    const segs = transcript?.transcript.segments
+    if (!segs || segs.length === 0) return ''
+    for (let i = 0; i < segs.length; i++) {
+      const s = segs[i]
+      const nextStart = i < segs.length - 1 ? segs[i + 1].start : s.end + 0.7
+      const holdEnd = nextStart - s.end <= 1.5 ? nextStart : s.end
+      if (currentTime >= s.start && currentTime <= holdEnd) {
+        return s.text
+      }
+    }
+    return ''
   }, [transcript, currentTime])
 
   // Live composited cutaway state at currentTime (reflects both generated scene images and live cutaway edits!)

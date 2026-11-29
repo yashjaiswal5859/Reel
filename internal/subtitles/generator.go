@@ -42,7 +42,7 @@ func GenerateTrack(transcript *asr.TranscribeResponse, style StyleConfig) (*Trac
 		sb.Reset()
 	}
 
-	for _, seg := range transcript.Segments {
+	for sIdx, seg := range transcript.Segments {
 		if len(seg.Words) == 0 {
 			// Segment-only fallback when word timestamps are unavailable.
 			txt := strings.TrimSpace(seg.Text)
@@ -95,7 +95,39 @@ func GenerateTrack(transcript *asr.TranscribeResponse, style StyleConfig) (*Trac
 				flush()
 			}
 		}
-		flush()
+		// Avoid flushing a 1-word orphan cue if the next segment continues immediately.
+		nextSegGap := 999.0
+		if sIdx < len(transcript.Segments)-1 {
+			nextSegGap = transcript.Segments[sIdx+1].Start - seg.End
+		}
+		if len(curWords) >= 2 || nextSegGap >= cuePauseSplitSec || sIdx == len(transcript.Segments)-1 {
+			flush()
+		}
+	}
+
+	// Merge ultra-short cues (< 0.75s) into adjacent cue so subtitles never flash and vanish.
+	if len(cues) > 1 {
+		merged := make([]Cue, 0, len(cues))
+		for i := 0; i < len(cues); i++ {
+			c := cues[i]
+			if c.End-c.Start < 0.75 {
+				if len(merged) > 0 && len(merged[len(merged)-1].Words)+len(c.Words) <= style.MaxWordsPerLine+2 {
+					prev := &merged[len(merged)-1]
+					prev.Text = strings.TrimSpace(prev.Text + " " + c.Text)
+					prev.End = c.End
+					prev.Words = append(prev.Words, c.Words...)
+					continue
+				} else if i < len(cues)-1 {
+					cues[i+1].Text = strings.TrimSpace(c.Text + " " + cues[i+1].Text)
+					cues[i+1].Start = c.Start
+					cues[i+1].Words = append(c.Words, cues[i+1].Words...)
+					continue
+				}
+			}
+			c.Index = len(merged) + 1
+			merged = append(merged, c)
+		}
+		cues = merged
 	}
 
 	// Hold each subtitle cue on screen until the next cue starts (for gaps <= 1.5s)
