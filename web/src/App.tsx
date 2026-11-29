@@ -66,6 +66,7 @@ export default function App() {
   const [error, setError] = useState<string>('')
 
   // Upload + estimator state
+  const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [uploadPct, setUploadPct] = useState<number | null>(null)
   const [dragOver, setDragOver] = useState(false)
   const [sttKeywords, setSttKeywords] = useState('')
@@ -183,6 +184,7 @@ export default function App() {
       })
       setJobID(res.job_id)
       setJobInput(res.job_id)
+      setSelectedFile(null)
       setUploadPct(null)
     } catch (e) {
       setError((e as Error).message)
@@ -373,15 +375,19 @@ export default function App() {
                 e.preventDefault()
                 setDragOver(false)
                 const file = e.dataTransfer.files[0]
-                if (file) handleUpload(file)
+                if (file) setSelectedFile(file)
               }}
             >
               <Film size={36} color="#818cf8" style={{ marginBottom: 10 }} />
               <div style={{ fontWeight: 600, marginBottom: 6 }}>
-                Drop your MP4, MOV, WebM, or MKV here
+                {selectedFile
+                  ? `Selected: ${selectedFile.name} (${(selectedFile.size / (1024 * 1024)).toFixed(1)} MB)`
+                  : 'Drop your MP4, MOV, WebM, or MKV here'}
               </div>
               <div className="muted">
-                Streamed directly to Reel Engine — AI extracts narration, generates synced illustrations & subtitles.
+                {selectedFile
+                  ? 'Configure your Direction Mode, Keywords, and Render Config, then click Proceed below.'
+                  : 'Select your video first, configure options, then click Proceed to start processing.'}
               </div>
               <input
                 ref={fileRef}
@@ -390,10 +396,21 @@ export default function App() {
                 hidden
                 onChange={(e) => {
                   const f = e.target.files?.[0]
-                  if (f) handleUpload(f)
+                  if (f) setSelectedFile(f)
                 }}
               />
             </div>
+
+            {selectedFile && uploadPct === null && (
+              <div className="row" style={{ marginTop: 14, justifyContent: 'space-between' }}>
+                <button className="btn" onClick={() => setSelectedFile(null)}>
+                  Clear Selection
+                </button>
+                <button className="btn btn-primary" onClick={() => handleUpload(selectedFile)}>
+                  <Sparkles size={15} /> Proceed
+                </button>
+              </div>
+            )}
 
             {uploadPct !== null && (
               <div style={{ marginTop: 16 }}>
