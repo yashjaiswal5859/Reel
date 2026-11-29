@@ -517,13 +517,24 @@ export function TimelineEditor({
                 <img src={activeCutaway.previewUrl} alt={activeCutaway.prompt} />
               ) : (
                 <div style={{ padding: 14, textAlign: 'center' }}>
-                  <Sparkles size={22} style={{ marginBottom: 6 }} />
-                  <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>
-                    AI Cutaway ({activeCutaway.mode.replace(/_/g, ' ')})
-                  </div>
-                  <div style={{ fontSize: 11, opacity: 0.9 }}>
-                    {activeCutaway.prompt}
-                  </div>
+                  {['generating_storyboard', 'generating_images', 'animating', 'composing'].includes(stage) ? (
+                    <>
+                      <Loader2 size={22} className="spin" style={{ marginBottom: 6 }} />
+                      <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>
+                        Generating AI Visual ({activeCutaway.mode.replace(/_/g, ' ')})...
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles size={22} style={{ marginBottom: 6 }} />
+                      <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>
+                        AI Cutaway ({activeCutaway.mode.replace(/_/g, ' ')})
+                      </div>
+                      <div style={{ fontSize: 11, opacity: 0.9 }}>
+                        {activeCutaway.prompt}
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
             </div>

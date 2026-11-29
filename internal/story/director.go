@@ -32,6 +32,14 @@ type DirectResult struct {
 	Usage      llm.Usage   `json:"usage"`
 }
 
+// AnalyzeStory extracts the Character Bible (with strict NER entity_type), locations, and story chronology.
+func (d *Director) AnalyzeStory(ctx context.Context, transcript *asr.TranscribeResponse) (*StoryAnalysis, llm.Usage, string, error) {
+	if transcript == nil || len(transcript.Segments) == 0 {
+		return nil, llm.Usage{}, "", errors.New("cannot analyze empty transcript")
+	}
+	return d.analyzeStory(ctx, formatTimedTranscript(transcript))
+}
+
 // Direct runs full-story analysis followed by continuity-aware storyboard generation.
 func (d *Director) Direct(ctx context.Context, transcript *asr.TranscribeResponse, style VisualStyle) (*DirectResult, error) {
 	if transcript == nil || len(transcript.Segments) == 0 {

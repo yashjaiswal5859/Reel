@@ -178,6 +178,22 @@ func (a *StoryActivities) BuildManualStoryboard(ctx context.Context, input Manua
 		return sels[i].StartSec < sels[j].StartSec
 	})
 
+	var bible []story.CharacterProfile
+	var analysis story.StoryAnalysis
+	analysis = story.StoryAnalysis{
+		Title:   "Manual Timeline Edit",
+		Summary: "User-selected animation timeline ranges",
+		Tone:    "dynamic",
+	}
+	if a.LLM != nil && tdoc.Transcript != nil && len(tdoc.Transcript.Segments) > 0 {
+		if dir, err := story.NewDirector(a.LLM); err == nil {
+			if resAnalysis, _, _, aErr := dir.AnalyzeStory(ctx, tdoc.Transcript); aErr == nil && resAnalysis != nil {
+				analysis = *resAnalysis
+				bible = resAnalysis.Characters
+			}
+		}
+	}
+
 	var scenes []story.Scene
 	cursor := 0.0
 	idx := 1
@@ -216,9 +232,15 @@ func (a *StoryActivities) BuildManualStoryboard(ctx context.Context, input Manua
 		desc := strings.TrimSpace(s.Prompt)
 		if desc == "" {
 			if narration != "" {
-				desc = "Illustrate the narration vividly: " + narration
+				desc = narration
 			} else {
 				desc = "Expressive animated cutaway matching the story mood"
+			}
+		}
+		var charIDs []string
+		for _, ch := range bible {
+			if ch.ID != "" {
+				charIDs = append(charIDs, ch.ID)
 			}
 		}
 		scenes = append(scenes, story.Scene{
@@ -232,6 +254,7 @@ func (a *StoryActivities) BuildManualStoryboard(ctx context.Context, input Manua
 			Description:    desc,
 			Prompt:         strings.TrimSpace(s.Prompt),
 			Location:       "story scene",
+			CharacterIDs:   charIDs,
 			CameraMotion:   "zoom_in",
 			Transition:     "fade",
 		})
@@ -247,13 +270,10 @@ func (a *StoryActivities) BuildManualStoryboard(ctx context.Context, input Manua
 	}
 
 	sb := &story.Storyboard{
-		Style: style,
-		Analysis: story.StoryAnalysis{
-			Title:   "Manual Timeline Edit",
-			Summary: "User-selected animation timeline ranges",
-			Tone:    "dynamic",
-		},
-		Scenes: scenes,
+		Style:          style,
+		Analysis:       analysis,
+		CharacterBible: bible,
+		Scenes:         scenes,
 	}
 
 	quality := story.ValidateStoryboard(sb, dur)
