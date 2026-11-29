@@ -539,12 +539,12 @@ export function TimelineEditor({
         <div className="nle-viewport">
           {isRendering && (
             <div className="nle-render-buffer">
-              <Loader2 size={28} className="spin" color="#818cf8" />
-              <div style={{ fontWeight: 700, fontSize: 14 }}>
-                Rendering AI Video... Please wait
+              <Loader2 size={30} className="spin" color="#818cf8" />
+              <div style={{ fontWeight: 700, fontSize: 15 }}>
+                Please wait for result video...
               </div>
               <div className="muted" style={{ fontSize: 12 }}>
-                Stage: {rerendering ? 're-rendering' : stage.replace(/_/g, ' ')}
+                {rerendering ? 'Re-rendering with your updated cutaways...' : `Stage: ${stage.replace(/_/g, ' ')}`}
               </div>
             </div>
           )}
