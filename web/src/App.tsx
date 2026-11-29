@@ -73,7 +73,6 @@ export default function App() {
   const [layoutMode, setLayoutMode] = useState<UploadConfig['layout']>('vertical_40_60')
   const [uploadSubAnim, setUploadSubAnim] = useState('pop')
   const fileRef = useRef<HTMLInputElement>(null)
-  const [estDuration, setEstDuration] = useState(60)
   const [estQuality, setEstQuality] = useState<'720p' | '1080p' | '4k'>('1080p')
   const [estimate, setEstimate] = useState<CostEstimate | null>(null)
 
@@ -105,10 +104,10 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    api.estimateCost({ duration_sec: estDuration, quality: estQuality, animation_mode: animationMode })
+    api.estimateCost({ duration_sec: 60, quality: estQuality, animation_mode: animationMode })
       .then(setEstimate)
       .catch(() => {})
-  }, [estDuration, estQuality, animationMode])
+  }, [estQuality, animationMode])
 
   const loadJobArtifacts = useCallback(async (id: string) => {
     try {
@@ -451,23 +450,10 @@ export default function App() {
                 </label>
               </div>
 
-              <label className="muted">
-                Est. Duration (seconds): <strong>{estDuration}s</strong>
-                <input
-                  type="range"
-                  min={10}
-                  max={300}
-                  step={5}
-                  value={estDuration}
-                  onChange={(e) => setEstDuration(Number(e.target.value))}
-                  style={{ width: '100%', marginTop: 6 }}
-                />
-              </label>
-
               {estimate && (
                 <div style={{ background: 'var(--surface-2)', padding: 14, borderRadius: 10, border: '1px solid var(--border)' }}>
                   <div className="row" style={{ marginBottom: 8 }}>
-                    <span>Estimated Total</span>
+                    <span>Estimated Rate (per min · full video processed)</span>
                     <strong>${estimate.estimated_usd.toFixed(4)} ({estimate.estimated_credits} credits)</strong>
                   </div>
                   <div className="muted">
