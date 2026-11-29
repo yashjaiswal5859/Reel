@@ -36,9 +36,9 @@ interface TimelineEditorProps {
 
 const MODE_COLORS: Record<string, string> = {
   presenter_only: '#334155',
-  split_screen: '#4f46e5',
-  full_animation: '#9333ea',
-  picture_in_picture: '#0d9488',
+  split_screen: '#2563eb',
+  full_animation: '#2563eb',
+  picture_in_picture: '#2563eb',
 }
 
 export function TimelineEditor({
@@ -294,6 +294,7 @@ export function TimelineEditor({
   }
 
   // 2-click handler on Track 3 empty space: 1st click sets start, 2nd click sets end & opens prompt box
+  // Allows adding multiple non-overlapping blue clips across the rest of the timeline.
   const handleTrack3Click = (e: React.MouseEvent<HTMLDivElement>) => {
     const t = timeFromClientX(e.clientX)
     seekTo(t)
@@ -303,9 +304,23 @@ export function TimelineEditor({
       setPendingStart(t)
       setSelectedSelIdx(null)
     } else {
-      const s = Math.min(pendingStart, t)
-      const end = Math.max(pendingStart, t)
-      addSelectionAt(s, end < s + 0.5 ? s + 2.0 : end, '')
+      let s = Math.min(pendingStart, t)
+      let end = Math.max(pendingStart, t)
+      if (end < s + 0.5) end = Math.min(effectiveDur, s + 2.0)
+
+      // Clamp against existing clips so multiple clips never overlap
+      for (const existing of selections) {
+        if (s < existing.end_sec && end > existing.start_sec) {
+          if (pendingStart <= existing.start_sec) {
+            end = Math.min(end, existing.start_sec)
+          } else {
+            s = Math.max(s, existing.end_sec)
+          }
+        }
+      }
+      if (end - s >= 0.4) {
+        addSelectionAt(s, end, '')
+      }
       setPendingStart(null)
     }
   }
@@ -407,6 +422,27 @@ export function TimelineEditor({
     return seg?.text || ''
   }, [transcript, currentTime])
 
+  // Live composited cutaway state at currentTime (reflects both generated scenes and manual selections!)
+  const activeCutaway = useMemo(() => {
+    if (previewMode === 'final' && stage === 'completed') return null
+    if (scenes.length > 0) {
+      const sc = scenes.find((s) => currentTime >= s.start_sec && currentTime < s.end_sec)
+      if (!sc || sc.display_mode === 'presenter_only') return null
+      return {
+        mode: sc.display_mode || 'split_screen',
+        previewUrl: sc.preview_url ? `${sc.preview_url}?v=${sc.regen_count ?? 0}` : '',
+        prompt: sc.description,
+      }
+    }
+    const sel = selections.find((s) => currentTime >= s.start_sec && currentTime < s.end_sec)
+    if (!sel) return null
+    return {
+      mode: sel.display_mode,
+      previewUrl: '',
+      prompt: sel.prompt || 'AI Animation Cutaway',
+    }
+  }, [previewMode, stage, scenes, selections, currentTime])
+
   const hasSubtitles = Boolean(transcript && transcript.transcript.segments.length > 0)
   const isSelecting = scenes.length === 0
   const isAwaitingConfirm = stage === 'awaiting_timeline'
@@ -443,23 +479,44 @@ export function TimelineEditor({
       {localError && <div className="alert-err">{localError}</div>}
 
       <div className="nle-studio">
-        {/* Synced Raw / Final Video Player */}
+        {/* Live Composited Video Preview (reflects subtitle edits + AI cutaways in real time!) */}
         <div className="nle-viewport">
-          <video
-            ref={videoRef}
-            src={activeVideoSrc}
-            controls
-            playsInline
-            onLoadedMetadata={(e) => {
-              if (e.currentTarget.duration && isFinite(e.currentTarget.duration)) {
-                setVideoDur(e.currentTarget.duration)
-              }
-            }}
-            onPlay={() => setPlaying(true)}
-            onPause={() => setPlaying(false)}
-            onEnded={() => setPlaying(false)}
-            onSeeked={(e) => setCurrentTime(e.currentTarget.currentTime)}
-          />
+          {activeCutaway && (
+            <div className={`nle-anim-layer ${activeCutaway.mode}`}>
+              {activeCutaway.previewUrl ? (
+                <img src={activeCutaway.previewUrl} alt={activeCutaway.prompt} />
+              ) : (
+                <div style={{ padding: 14, textAlign: 'center' }}>
+                  <Sparkles size={22} style={{ marginBottom: 6 }} />
+                  <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>
+                    AI Cutaway ({activeCutaway.mode.replace(/_/g, ' ')})
+                  </div>
+                  <div style={{ fontSize: 11, opacity: 0.9 }}>
+                    {activeCutaway.prompt}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className={`nle-video-layer ${activeCutaway ? activeCutaway.mode : 'presenter_only'}`}>
+            <video
+              ref={videoRef}
+              src={activeVideoSrc}
+              controls
+              playsInline
+              onLoadedMetadata={(e) => {
+                if (e.currentTarget.duration && isFinite(e.currentTarget.duration)) {
+                  setVideoDur(e.currentTarget.duration)
+                }
+              }}
+              onPlay={() => setPlaying(true)}
+              onPause={() => setPlaying(false)}
+              onEnded={() => setPlaying(false)}
+              onSeeked={(e) => setCurrentTime(e.currentTarget.currentTime)}
+            />
+          </div>
+
           {previewMode === 'raw' && activeSubtitle && (
             <div className="nle-sub-overlay">{activeSubtitle}</div>
           )}

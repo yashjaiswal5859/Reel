@@ -338,25 +338,86 @@ body {
   width: 100%;
 }
 
-.nle-viewport video {
+.nle-video-layer {
+  position: absolute;
+  inset: 0;
+  transition: all 0.2s ease;
+  overflow: hidden;
+}
+
+.nle-video-layer.split_screen {
+  top: 60%;
+  height: 40%;
+}
+
+.nle-video-layer.full_animation {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.nle-video-layer.picture_in_picture {
+  top: auto;
+  left: auto;
+  right: 10px;
+  bottom: 42px;
+  width: 30%;
+  height: 26%;
+  border-radius: 8px;
+  border: 2px solid rgba(255, 255, 255, 0.7);
+  z-index: 4;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6);
+}
+
+.nle-video-layer video {
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
   display: block;
+}
+
+.nle-anim-layer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #1e1b4b, #1d4ed8);
+  color: #fff;
+  overflow: hidden;
+  z-index: 2;
+}
+
+.nle-anim-layer.split_screen {
+  height: 60%;
+}
+
+.nle-anim-layer.full_animation,
+.nle-anim-layer.picture_in_picture {
+  height: 100%;
+}
+
+.nle-anim-layer img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .nle-sub-overlay {
   position: absolute;
   left: 12px;
   right: 12px;
-  bottom: 44px;
+  bottom: 14px;
   text-align: center;
   pointer-events: none;
   font-weight: 700;
-  font-size: 0.95rem;
+  font-size: 0.92rem;
   color: #fff;
   text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95), 0 0 2px #000;
   line-height: 1.3;
+  z-index: 6;
 }
 
 .nle-toolbar {
