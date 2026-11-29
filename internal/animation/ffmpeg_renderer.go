@@ -97,7 +97,7 @@ func (r *FFmpegRenderer) RenderTimeline(ctx context.Context, tl *Timeline, scene
 				return fmt.Errorf("normalize video scene %s: %w", sc.SceneID, err)
 			}
 		} else {
-			filter := BuildSceneFilter(sc, tl.Width, tl.Height, tl.FPS)
+			filter := BuildSceneFilter(sc, tl.Width, tl.Height, tl.FPS, renderDur)
 			if err := r.runFFmpeg(ctx,
 				"-y",
 				"-i", imgPath,
@@ -124,7 +124,7 @@ func (r *FFmpegRenderer) RenderTimeline(ctx context.Context, tl *Timeline, scene
 }
 
 // BuildSceneFilter constructs the FFmpeg video filtergraph for camera motion and environment effects.
-func BuildSceneFilter(sc ScenePlan, width, height, fps int) string {
+func BuildSceneFilter(sc ScenePlan, width, height, fps int, renderDurOpt ...float64) string {
 	if width <= 0 {
 		width = 1080
 	}
@@ -135,7 +135,11 @@ func BuildSceneFilter(sc ScenePlan, width, height, fps int) string {
 		fps = 30
 	}
 
-	frames := int(sc.DurationSec * float64(fps))
+	dur := sc.DurationSec
+	if len(renderDurOpt) > 0 && renderDurOpt[0] > dur {
+		dur = renderDurOpt[0]
+	}
+	frames := int(dur*float64(fps) + 0.5)
 	if frames < 1 {
 		frames = fps * 2
 	}
@@ -202,7 +206,7 @@ func (r *FFmpegRenderer) stitchWithTransitions(ctx context.Context, scenes []Sce
 	}
 
 	var fc strings.Builder
-	offset := scenes[0].DurationSec
+	cumDur := scenes[0].DurationSec
 	lastLabel := "[0:v]"
 
 	for i := 1; i < len(clipPaths); i++ {
@@ -210,8 +214,9 @@ func (r *FFmpegRenderer) stitchWithTransitions(ctx context.Context, scenes []Sce
 		if tdur <= 0.05 {
 			tdur = 0.3
 		}
-		if offset > tdur {
-			offset -= tdur
+		offset := cumDur - tdur
+		if offset < 0 {
+			offset = 0
 		}
 		outLabel := fmt.Sprintf("[v%d]", i)
 		if i == len(clipPaths)-1 {
@@ -223,7 +228,7 @@ func (r *FFmpegRenderer) stitchWithTransitions(ctx context.Context, scenes []Sce
 		if i < len(clipPaths)-1 {
 			fc.WriteString(";")
 		}
-		offset += scenes[i].DurationSec
+		cumDur += scenes[i].DurationSec
 		lastLabel = outLabel
 	}
 
