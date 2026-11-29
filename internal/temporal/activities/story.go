@@ -439,7 +439,7 @@ type timeRange struct {
 // splitRangeByTranscript splits a cutaway [start, end] along overlapping subtitle segments
 // (or ~3.5s chunks if a segment is long) so each beat gets a distinct animated visual.
 func splitRangeByTranscript(t *asr.TranscribeResponse, start, end float64) []timeRange {
-	if end-start <= 3.5 {
+	if end-start <= 4.5 {
 		return []timeRange{{start: start, end: end}}
 	}
 	var out []timeRange
@@ -453,22 +453,22 @@ func splitRangeByTranscript(t *asr.TranscribeResponse, start, end float64) []tim
 			if sEnd > end {
 				sEnd = end
 			}
-			if sEnd-cur >= 1.5 {
+			if sEnd-cur >= 2.2 {
 				out = append(out, timeRange{start: cur, end: sEnd})
 				cur = sEnd
 			}
 		}
 	}
-	if end-cur >= 1.2 {
+	if end-cur >= 1.5 {
 		out = append(out, timeRange{start: cur, end: end})
 	} else if len(out) > 0 {
 		out[len(out)-1].end = end
 	}
 	if len(out) == 0 {
-		// Fallback: split into ~3.5s beats when transcript has no intermediate boundaries
+		// Fallback: split into ~4.5s beats when transcript has no intermediate boundaries
 		for cur < end {
-			next := cur + 3.5
-			if end-next < 1.5 {
+			next := cur + 4.5
+			if end-next < 1.8 {
 				next = end
 			}
 			out = append(out, timeRange{start: cur, end: next})
