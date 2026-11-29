@@ -110,7 +110,7 @@ export function TimelineEditor({
         start_sec: Number(sc.start_sec.toFixed(2)),
         end_sec: Number(sc.end_sec.toFixed(2)),
         display_mode: (sc.display_mode as ManualTimelineSelection['display_mode']) || 'split_screen',
-        prompt: sc.prompt || sc.description || '',
+        prompt: sc.prompt || '',
       }))
     setSelections(animated)
   }, [scenes])

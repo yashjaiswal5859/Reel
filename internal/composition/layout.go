@@ -213,8 +213,29 @@ func BuildDynamicFilter(layout SplitLayout, segments []SceneSegment, presenterFi
 
 	pIdx, aIdx := 0, 0
 	segLabels := make([]string, len(segs))
+	xfadeDurs := make([]float64, len(segs))
 
 	for i, s := range segs {
+		segStart := s.StartSec
+		if i > 0 {
+			prevDur := segs[i-1].EndSec - segs[i-1].StartSec
+			curDur := s.EndSec - s.StartSec
+			tdur := 0.35
+			if prevDur*0.3 < tdur {
+				tdur = prevDur * 0.3
+			}
+			if curDur*0.3 < tdur {
+				tdur = curDur * 0.3
+			}
+			if tdur >= 0.08 {
+				xfadeDurs[i] = tdur
+				segStart = s.StartSec - tdur
+				if segStart < 0 {
+					segStart = 0
+				}
+			}
+		}
+
 		outLbl := fmt.Sprintf("[seg%d]", i)
 		if len(segs) == 1 {
 			if assFilename != "" {
@@ -231,7 +252,7 @@ func BuildDynamicFilter(layout SplitLayout, segments []SceneSegment, presenterFi
 			pIdx++
 			parts = append(parts, fmt.Sprintf(
 				"%strim=start=%.3f:end=%.3f,setpts=PTS-STARTPTS,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,fps=%d,format=yuv420p,setsar=1%s",
-				pIn, s.StartSec, s.EndSec, w, h, w, h, fps, outLbl,
+				pIn, segStart, s.EndSec, w, h, w, h, fps, outLbl,
 			))
 
 		case story.DisplayFullAnimation:
@@ -239,7 +260,7 @@ func BuildDynamicFilter(layout SplitLayout, segments []SceneSegment, presenterFi
 			aIdx++
 			parts = append(parts, fmt.Sprintf(
 				"%strim=start=%.3f:end=%.3f,setpts=PTS-STARTPTS,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,fps=%d,format=yuv420p,setsar=1%s",
-				aIn, s.StartSec, s.EndSec, w, h, w, h, fps, outLbl,
+				aIn, segStart, s.EndSec, w, h, w, h, fps, outLbl,
 			))
 
 		case story.DisplayPictureInPicture:
@@ -251,11 +272,11 @@ func BuildDynamicFilter(layout SplitLayout, segments []SceneSegment, presenterFi
 			pipLbl := fmt.Sprintf("[pip%d]", i)
 			parts = append(parts, fmt.Sprintf(
 				"%strim=start=%.3f:end=%.3f,setpts=PTS-STARTPTS,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1%s",
-				aIn, s.StartSec, s.EndSec, w, h, w, h, bgLbl,
+				aIn, segStart, s.EndSec, w, h, w, h, bgLbl,
 			))
 			parts = append(parts, fmt.Sprintf(
 				"%strim=start=%.3f:end=%.3f,setpts=PTS-STARTPTS,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1%s",
-				pIn, s.StartSec, s.EndSec, pipW, pipH, pipW, pipH, pipLbl,
+				pIn, segStart, s.EndSec, pipW, pipH, pipW, pipH, pipLbl,
 			))
 			parts = append(parts, fmt.Sprintf(
 				"%s%soverlay=W-w-32:H-h-160:shortest=1,fps=%d,format=yuv420p,setsar=1%s",
@@ -271,11 +292,11 @@ func BuildDynamicFilter(layout SplitLayout, segments []SceneSegment, presenterFi
 			aLbl := fmt.Sprintf("[sp_a%d]", i)
 			parts = append(parts, fmt.Sprintf(
 				"%strim=start=%.3f:end=%.3f,setpts=PTS-STARTPTS,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1%s",
-				pIn, s.StartSec, s.EndSec, layout.Presenter.Width, layout.Presenter.Height, layout.Presenter.Width, layout.Presenter.Height, pLbl,
+				pIn, segStart, s.EndSec, layout.Presenter.Width, layout.Presenter.Height, layout.Presenter.Width, layout.Presenter.Height, pLbl,
 			))
 			parts = append(parts, fmt.Sprintf(
 				"%strim=start=%.3f:end=%.3f,setpts=PTS-STARTPTS,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1%s",
-				aIn, s.StartSec, s.EndSec, layout.Animation.Width, layout.Animation.Height, layout.Animation.Width, layout.Animation.Height, aLbl,
+				aIn, segStart, s.EndSec, layout.Animation.Width, layout.Animation.Height, layout.Animation.Width, layout.Animation.Height, aLbl,
 			))
 			first, second := aLbl, pLbl
 			if presenterFirst {
@@ -289,11 +310,31 @@ func BuildDynamicFilter(layout SplitLayout, segments []SceneSegment, presenterFi
 	}
 
 	if len(segs) > 1 {
-		concatOut := "[vout]"
-		if assFilename != "" {
-			concatOut = "[composed]"
+		// Connect segments with smooth fade transitions instead of hard cuts while keeping exact audio sync.
+		lastLbl := segLabels[0]
+		cumDur := segs[0].EndSec - segs[0].StartSec
+		for i := 1; i < len(segs); i++ {
+			outLbl := fmt.Sprintf("[xf%d]", i)
+			if i == len(segs)-1 {
+				if assFilename != "" {
+					outLbl = "[composed]"
+				} else {
+					outLbl = "[vout]"
+				}
+			}
+			tdur := xfadeDurs[i]
+			if tdur < 0.08 {
+				tdur = 0.05
+			}
+			offset := cumDur - tdur
+			if offset < 0 {
+				offset = 0
+			}
+			parts = append(parts, fmt.Sprintf("%s%sxfade=transition=fade:duration=%.3f:offset=%.3f%s",
+				lastLbl, segLabels[i], tdur, offset, outLbl))
+			cumDur += segs[i].EndSec - segs[i].StartSec
+			lastLbl = outLbl
 		}
-		parts = append(parts, fmt.Sprintf("%sconcat=n=%d:v=1:a=0%s", strings.Join(segLabels, ""), len(segs), concatOut))
 	}
 
 	if assFilename != "" {

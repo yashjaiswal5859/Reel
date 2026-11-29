@@ -49,7 +49,16 @@ func (r *FFmpegRenderer) RenderTimeline(ctx context.Context, tl *Timeline, scene
 	for i, sc := range tl.Scenes {
 		imgPath := sceneImagePaths[sc.SceneID]
 		clipPath := filepath.Join(tmpDir, fmt.Sprintf("scene_%03d.mp4", i))
-		durStr := fmt.Sprintf("%.3f", sc.DurationSec)
+		// Pad clip duration by TransitionDur for i > 0 so xfade overlaps preserve exact timeline sync.
+		renderDur := sc.DurationSec
+		if i > 0 {
+			tdur := sc.TransitionDur
+			if tdur <= 0.05 {
+				tdur = 0.3
+			}
+			renderDur += tdur
+		}
+		durStr := fmt.Sprintf("%.3f", renderDur)
 		ext := strings.ToLower(filepath.Ext(imgPath))
 
 		if imgPath == "" {

@@ -74,7 +74,7 @@ func TestBuildDynamicFilter_MixedDisplayModes(t *testing.T) {
 	assert.Contains(t, fc, "[1:v]split=3")
 	assert.Contains(t, fc, "vstack=inputs=2:shortest=1")
 	assert.Contains(t, fc, "overlay=W-w-32:H-h-160:shortest=1")
-	assert.Contains(t, fc, "concat=n=4:v=1:a=0[composed]")
+	assert.Contains(t, fc, "xfade=transition=fade")
 	assert.Contains(t, fc, "[composed]ass=subtitles.ass[vout]")
 	assert.Contains(t, fc, "end=18.000")
 
