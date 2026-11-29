@@ -67,6 +67,7 @@ export default function App() {
 
   // Upload + estimator state
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
+  const [localVideoUrl, setLocalVideoUrl] = useState<string>('')
   const [uploadPct, setUploadPct] = useState<number | null>(null)
   const [dragOver, setDragOver] = useState(false)
   const [sttKeywords, setSttKeywords] = useState('')
@@ -152,7 +153,7 @@ export default function App() {
         if (!active) return
         setStages(st)
         if (js) setJobStatus(js)
-        if (['awaiting_timeline', 'storyboard_ready', 'generating_images', 'images_ready', 'animating', 'composing', 'completed'].includes(st.stage)) {
+        if (['generating_subtitles', 'awaiting_timeline', 'storyboard_ready', 'generating_images', 'images_ready', 'animating', 'composing', 'completed'].includes(st.stage)) {
           loadJobArtifacts(jobID)
         }
       } catch (e) {
@@ -171,6 +172,9 @@ export default function App() {
   const handleUpload = async (file: File) => {
     setError('')
     setUploadPct(0)
+    if (localVideoUrl) URL.revokeObjectURL(localVideoUrl)
+    const objUrl = URL.createObjectURL(file)
+    setLocalVideoUrl(objUrl)
     try {
       const res = await api.uploadVideo(file, setUploadPct, {
         keywords: sttKeywords,
@@ -602,27 +606,22 @@ export default function App() {
 
           {tab === 'storyboard' && (
             <div>
-              {transcriptDoc || scenes.length > 0 || stages?.stage === 'awaiting_timeline' ? (
-                <TimelineEditor
-                  jobID={jobID}
-                  stage={stages?.stage || jobStatus?.stage || ''}
-                  inputKey={jobStatus?.input_key}
-                  durationSec={jobStatus?.metadata?.duration_sec || transcriptDoc?.transcript.duration || 0}
-                  transcript={transcriptDoc}
-                  scenes={scenes}
-                  onConfirmed={() => {
-                    api.getStages(jobID).then(setStages).catch(() => {})
-                  }}
-                  onRefineScene={handleRefineScene}
-                  onReRender={handleReRender}
-                  busyScene={busyScene}
-                  rerendering={rerendering}
-                />
-              ) : (
-                <div className="card muted" style={{ marginBottom: 16 }}>
-                  Extracting audio and generating transcript... Timeline Studio will open as soon as the transcript is ready.
-                </div>
-              )}
+              <TimelineEditor
+                jobID={jobID}
+                stage={stages?.stage || jobStatus?.stage || ''}
+                inputKey={jobStatus?.input_key}
+                localVideoUrl={localVideoUrl}
+                durationSec={jobStatus?.metadata?.duration_sec || transcriptDoc?.transcript.duration || 0}
+                transcript={transcriptDoc}
+                scenes={scenes}
+                onConfirmed={() => {
+                  api.getStages(jobID).then(setStages).catch(() => {})
+                }}
+                onRefineScene={handleRefineScene}
+                onReRender={handleReRender}
+                busyScene={busyScene}
+                rerendering={rerendering}
+              />
 
               <div className="card" style={{ marginBottom: 18 }}>
                 <div className="row" style={{ flexWrap: 'wrap' }}>
