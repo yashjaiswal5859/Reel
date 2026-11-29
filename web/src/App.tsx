@@ -71,6 +71,7 @@ export default function App() {
   const [uploadPct, setUploadPct] = useState<number | null>(null)
   const [dragOver, setDragOver] = useState(false)
   const [sttKeywords, setSttKeywords] = useState('')
+  const [subtitleLang, setSubtitleLang] = useState<'auto' | 'hinglish' | 'en' | 'hi'>('auto')
   const [directionMode, setDirectionMode] = useState<'auto' | 'manual'>('manual')
   const [uploadStyle, setUploadStyle] = useState('2d_cartoon')
   const [animationMode, setAnimationMode] = useState<'procedural' | 'ai_video'>('procedural')
@@ -178,6 +179,7 @@ export default function App() {
     try {
       const res = await api.uploadVideo(file, setUploadPct, {
         keywords: sttKeywords,
+        subtitle_language: subtitleLang,
         direction_mode: directionMode,
         style: uploadStyle,
         animation_mode: animationMode,
@@ -516,6 +518,21 @@ export default function App() {
                     <option value="720p">720p (Fast)</option>
                     <option value="1080p">1080p (CRF 18 High)</option>
                     <option value="4k">4K (Ultra HD)</option>
+                  </select>
+                </label>
+
+                <label className="muted">
+                  Subtitle Language
+                  <select
+                    className="select"
+                    style={{ width: '100%', marginTop: 6 }}
+                    value={subtitleLang}
+                    onChange={(e) => setSubtitleLang(e.target.value as 'auto' | 'hinglish' | 'en' | 'hi')}
+                  >
+                    <option value="auto">Auto-detect (Original Language)</option>
+                    <option value="hinglish">Hinglish (Romanized Hindi + English)</option>
+                    <option value="en">English</option>
+                    <option value="hi">Hindi (Devanagari)</option>
                   </select>
                 </label>
 

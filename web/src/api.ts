@@ -109,6 +109,7 @@ export interface CostEstimate {
 
 export interface UploadConfig {
   keywords?: string
+  subtitle_language?: 'auto' | 'hinglish' | 'en' | 'hi'
   direction_mode?: 'auto' | 'manual'
   style?: string
   animation_mode?: 'procedural' | 'ai_video'
@@ -185,6 +186,7 @@ export const api = {
       xhr.onerror = () => reject(new Error('Network error during upload'))
       const form = new FormData()
       if (cfg?.keywords?.trim()) form.append('keywords', cfg.keywords.trim())
+      if (cfg?.subtitle_language) form.append('subtitle_language', cfg.subtitle_language)
       if (cfg?.direction_mode) form.append('direction_mode', cfg.direction_mode)
       if (cfg?.style) form.append('style', cfg.style)
       if (cfg?.animation_mode) form.append('animation_mode', cfg.animation_mode)

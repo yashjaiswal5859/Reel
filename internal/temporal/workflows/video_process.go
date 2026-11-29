@@ -27,7 +27,8 @@ type VideoJobInput struct {
 	JobID             string                    `json:"job_id"`
 	InputKey          string                    `json:"input_key"`
 	Keywords          []string                  `json:"keywords,omitempty"`
-	DirectionMode     string                    `json:"direction_mode,omitempty"` // "auto" | "manual"
+	SubtitleLanguage  string                    `json:"subtitle_language,omitempty"` // "auto" | "hinglish" | "en" | "hi"
+	DirectionMode     string                    `json:"direction_mode,omitempty"`    // "auto" | "manual"
 	Style             story.VisualStyle         `json:"style,omitempty"`
 	AnimationMode     string                    `json:"animation_mode,omitempty"` // "procedural" | "ai_video"
 	SubtitleAnimation string                    `json:"subtitle_animation,omitempty"`
@@ -91,9 +92,10 @@ func VideoProcessingWorkflow(ctx workflow.Context, input VideoJobInput) (*media.
 	var asrOut activities.TranscribeOutput
 	var asrActs *activities.ASRActivities
 	if err := workflow.ExecuteActivity(actCtx, asrActs.TranscribeAudio, activities.TranscribeInput{
-		JobID:    input.JobID,
-		AudioKey: prepOut.AudioKey,
-		Keywords: input.Keywords,
+		JobID:          input.JobID,
+		AudioKey:       prepOut.AudioKey,
+		OutputLanguage: input.SubtitleLanguage,
+		Keywords:       input.Keywords,
 	}).Get(ctx, &asrOut); err != nil {
 		status.Stage = media.StageFailed
 		status.Error = err.Error()

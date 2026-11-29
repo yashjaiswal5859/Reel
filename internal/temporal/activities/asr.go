@@ -22,10 +22,11 @@ type ASRActivities struct {
 
 // TranscribeInput identifies the extracted audio to transcribe.
 type TranscribeInput struct {
-	JobID    string   `json:"job_id"`
-	AudioKey string   `json:"audio_key"`
-	Language string   `json:"language,omitempty"`
-	Keywords []string `json:"keywords,omitempty"`
+	JobID          string   `json:"job_id"`
+	AudioKey       string   `json:"audio_key"`
+	Language       string   `json:"language,omitempty"`
+	OutputLanguage string   `json:"output_language,omitempty"` // "auto" | "hinglish" | "en" | "hi"
+	Keywords       []string `json:"keywords,omitempty"`
 }
 
 // TranscribeOutput holds the stored transcript key and quality summary.
@@ -59,10 +60,18 @@ func (a *ASRActivities) TranscribeAudio(ctx context.Context, input TranscribeInp
 		sttPrompt = "Proper names and keywords: " + strings.Join(input.Keywords, ", ")
 	}
 
+	asrLang := strings.TrimSpace(input.Language)
+	if asrLang == "" && (input.OutputLanguage == "en" || input.OutputLanguage == "hi") {
+		asrLang = input.OutputLanguage
+	}
+	if strings.EqualFold(asrLang, "auto") || strings.EqualFold(asrLang, "hinglish") {
+		asrLang = "" // auto-detect spoken language from audio
+	}
+
 	resp, err := a.ASR.Transcribe(ctx, asr.TranscribeRequest{
 		Audio:    rc,
 		Filename: "audio.wav",
-		Language: input.Language,
+		Language: asrLang,
 		Prompt:   sttPrompt,
 	})
 	if err != nil {
@@ -70,7 +79,7 @@ func (a *ASRActivities) TranscribeAudio(ctx context.Context, input TranscribeInp
 	}
 
 	if a.LLM != nil && len(resp.Segments) > 0 {
-		a.refineTranscriptWithLLM(ctx, resp, input.Keywords)
+		a.refineTranscriptWithLLM(ctx, resp, input.Keywords, input.OutputLanguage)
 	}
 
 	quality := asr.ValidateTranscript(resp)
@@ -98,8 +107,8 @@ func (a *ASRActivities) TranscribeAudio(ctx context.Context, input TranscribeInp
 }
 
 // refineTranscriptWithLLM acts as a cheap Transcript Critic to fix phonetic ASR errors
-// (especially Hindi/Hinglish proper names) using user-supplied keywords.
-func (a *ASRActivities) refineTranscriptWithLLM(ctx context.Context, resp *asr.TranscribeResponse, keywords []string) {
+// (especially Hindi/Hinglish proper names) and optionally convert to Hinglish (Romanized).
+func (a *ASRActivities) refineTranscriptWithLLM(ctx context.Context, resp *asr.TranscribeResponse, keywords []string, outputLang string) {
 	type segInput struct {
 		Index int    `json:"index"`
 		Text  string `json:"text"`
@@ -118,10 +127,21 @@ func (a *ASRActivities) refineTranscriptWithLLM(ctx context.Context, resp *asr.T
 		kwLine = strings.Join(keywords, ", ")
 	}
 
-	sysPrompt := `You are a Speech-to-Text Transcript Critic for English, Hindi, and Hinglish narration.
-Fix obvious phonetic mishearings (especially proper names matching the provided Keywords) while keeping the exact same number of segments, meaning, and language.
-Do NOT merge, split, or add segments.
-Return ONLY valid JSON: {"segments": [{"index": 0, "text": "corrected text"}]}`
+	langRule := "Keep the exact same auto-detected language and script."
+	switch strings.ToLower(strings.TrimSpace(outputLang)) {
+	case "hinglish":
+		langRule = "Convert all Hindi/Devanagari words into natural, casual Hinglish using Roman/Latin script (e.g., 'ek jungle mein ek sher rehta tha'), keeping English words as-is."
+	case "en":
+		langRule = "Output clean English text."
+	case "hi":
+		langRule = "Output Hindi in Devanagari script (preserving English proper names from Keywords if requested)."
+	}
+
+	sysPrompt := fmt.Sprintf(`You are a Speech-to-Text Transcript Critic for English, Hindi, and Hinglish narration.
+1. Fix obvious phonetic mishearings (especially proper names matching the provided Keywords).
+2. %s
+3. Keep the EXACT same number of segments and meaning. Do NOT merge, split, or add segments.
+Return ONLY valid JSON: {"segments": [{"index": 0, "text": "corrected text"}]}`, langRule)
 
 	userMsg := fmt.Sprintf("Keywords / Proper Names: %s\nLanguage: %s\nSegments:\n%s", kwLine, resp.Language, string(segsJSON))
 

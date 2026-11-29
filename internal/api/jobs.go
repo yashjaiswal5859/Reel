@@ -143,6 +143,7 @@ func (h *jobHandler) upload(c *gin.Context) {
 	var uploadedKey string
 	var jobID string
 	var keywords []string
+	var subtitleLang string
 	var directionMode string
 	var style string
 	var animationMode string
@@ -172,6 +173,11 @@ func (h *jobHandler) upload(c *gin.Context) {
 			raw, _ := io.ReadAll(io.LimitReader(part, 2048))
 			_ = part.Close()
 			keywords = parseKeywords(string(raw))
+			continue
+		case "subtitle_language":
+			raw, _ := io.ReadAll(io.LimitReader(part, 32))
+			_ = part.Close()
+			subtitleLang = strings.TrimSpace(string(raw))
 			continue
 		case "direction_mode":
 			raw, _ := io.ReadAll(io.LimitReader(part, 32))
@@ -286,6 +292,7 @@ func (h *jobHandler) upload(c *gin.Context) {
 		JobID:             jobID,
 		InputKey:          uploadedKey,
 		Keywords:          keywords,
+		SubtitleLanguage:  subtitleLang,
 		DirectionMode:     directionMode,
 		Style:             story.VisualStyle(style),
 		AnimationMode:     animationMode,
