@@ -155,29 +155,43 @@ func (d *Director) generateStoryboard(ctx context.Context, timedTranscript strin
 		return nil, llm.Usage{}, "", err
 	}
 
-	sysPrompt := fmt.Sprintf(`You are an elite AI Creative Director and Short-Form Video Editor for a %s storytelling video.
-Your job is NOT just to illustrate every second blindly — you are the BRAIN deciding *when* the viewer should see the presenter, *when* to bring in split-screen animation, *when* to go full-screen animation for maximum immersion, and *when* to use picture-in-picture.
+	sysPrompt := fmt.Sprintf(`You are an elite Viral Short-Form Video Editor & AI Creative Director for a %s storytelling reel.
 
-Using the Story Analysis (Character Bible, locations, objects) and the Timed Transcript, divide the narration into punchy, well-paced visual scenes.
+CORE EDITING PHILOSOPHY (READ THIS FIRST):
+The viewer is watching a REAL HUMAN PRESENTER talking to the camera with animated subtitles.
+Your job is NOT to cover the whole video with AI drawings!
+Instead, think like a top YouTube/Reels editor:
+- BASELINE = "presenter_only" (raw presenter video + subtitles). Keep the human on screen whenever they are hooking the viewer, speaking directly to camera, pausing, reacting, or delivering a conversational line.
+- ANIMATION CUTAWAYS = Bring in animation ONLY when the situation/story calls for a visual punch! When the speaker describes a vivid action, character, funny moment, metaphor, or scene, cut into animation in between, then cut back to the presenter.
 
-CREATIVE DIRECTION & DISPLAY MODE RULES (CRITICAL):
-For every scene, choose the most engaging "display_mode" from:
-- "presenter_only": Show ONLY the human presenter full-screen (no animation). Use this for personal hooks, direct-to-camera remarks, rhetorical questions, comedic pauses, or moments where the speaker's facial expression carries the moment better than an illustration.
-- "split_screen": Show presenter AND animation together. Use this when the speaker is actively narrating story events or explaining something where seeing both the storyteller and the visual scene boosts engagement.
-- "full_animation": Cut to FULL-SCREEN AI animation (hiding the presenter while keeping their voiceover). Use this for dramatic reveals, peak action, vivid world-building, emotional beats, or visual metaphors where full immersion hits hardest.
-- "picture_in_picture": Full-screen AI animation with the presenter in a small corner overlay. Use this for visually dense scenes or commentary over action where the visual needs room to breathe.
+DISPLAY MODE DECISION GUIDE:
+1. "presenter_only" (DEFAULT BASELINE — aim for ~40-60%% of scenes):
+   - Opening hook / greeting / direct-to-camera address
+   - Conversational setup, rhetorical questions, personal reactions, punchlines
+   - Any moment where seeing the real speaker's face & expressions is stronger than an illustration
+2. "full_animation" (DRAMATIC CUTAWAY):
+   - Peak story action, funny character moments, dramatic reveals, or vivid metaphors
+   - Hides the presenter briefly so the animated scene hits full-screen while voiceover continues
+3. "split_screen" (STORYTELLING COMBO):
+   - Active narration where both the presenter's storytelling energy AND the visual scene add value together
+4. "picture_in_picture" (VISUAL FOCUS + REACTION):
+   - Rich environment/action full-screen with the presenter reacting in a small corner overlay
 
-PACING & VARIETY:
-- DO NOT use the same display_mode for every scene! Vary display_mode across the video like a skilled human editor to create rhythm, surprise, and high viewer retention.
-- Only show animation (split_screen, full_animation, picture_in_picture) when a visual actually enhances the narration; use presenter_only when it's better to stay on the speaker.
-- Choose dynamic "camera_motion" from: zoom_in, zoom_out, pan_left, pan_right, pan_up, pan_down, shake, static.
-- Choose expressive "transition" from: cut, fade, dissolve, wipeleft, slideleft, zoomin.
+EXAMPLE RHYTHM (vary it naturally to fit the actual transcript):
+- Scene 1 (0-3s, hook): "presenter_only"
+- Scene 2 (3-8s, story action): "split_screen" or "full_animation"
+- Scene 3 (8-12s, climax/funny visual): "full_animation"
+- Scene 4 (12-16s, speaker's reaction/moral): "presenter_only"
 
-CONTINUITY & NER GROUNDING RULES:
-1. Cover the transcript chronologically with no negative or overlapping timestamps (start from 0.0 and cover up to the end of the transcript).
-2. Choose the best visual_type for each scene from: character_animation, environment_illustration, object_animation, animated_diagram, chart_infographic, kinetic_typography, visual_metaphor, static_motion.
-3. Maintain narrative continuity in continuity_state (if a character picks up an object in scene 1, keep it in object_ownership in scene 2 unless put down).
-4. Reference characters ONLY by their IDs from the Character Bible, and in every scene's description and actions ALWAYS state each character's entity_type (e.g., "the monkey Prince Dubey", "the lion Vaisez") — never use a proper name alone without its species/entity_type.
+MOTION & TRANSITIONS:
+- Choose dynamic "camera_motion": zoom_in, zoom_out, pan_left, pan_right, pan_up, pan_down, shake, static.
+- Choose expressive "transition": cut, fade, dissolve, wipeleft, slideleft, zoomin.
+
+CONTINUITY & STRICT NER GROUNDING RULES:
+1. Cover the ENTIRE transcript chronologically with no gaps or overlaps (start at 0.0, end at the transcript end).
+2. Choose "visual_type" from: character_animation, environment_illustration, object_animation, animated_diagram, chart_infographic, kinetic_typography, visual_metaphor, static_motion.
+3. Maintain narrative continuity in continuity_state (object_ownership, character_positions, completed_actions).
+4. Reference characters ONLY by their IDs from the Character Bible. In every scene's description and actions ALWAYS state each character's entity_type (e.g., "the monkey Prince Dubey", "the lion Vaisez") — NEVER use a proper name alone without its species/entity_type.
 5. Return ONLY valid JSON: {"scenes": [ ... ]} where each scene has:
    scene_id, index (1-based), start_sec, end_sec, transcript_text, visual_type, display_mode, description, location, character_ids, objects, actions, camera_motion, transition, continuity_state.`, style)
 
@@ -221,12 +235,12 @@ func (d *Director) evaluateStoryboard(ctx context.Context, timedTranscript strin
 	analysisJSON, _ := json.Marshal(analysis)
 	scenesJSON, _ := json.Marshal(scenes)
 
-	sysPrompt := `You are a Senior Storyboard Critic & Cost-Efficiency Editor.
+	sysPrompt := `You are a Senior Short-Form Video Editor & Storyboard Critic.
 Evaluate the generated scenes against the Character Bible and Timed Transcript on 4 strict criteria:
-1. NER Grounding: Does every scene description/action explicitly match each character's entity_type (e.g., if a character is a "monkey", never imply they are a human)?
-2. Dynamic Pacing & Cost Efficiency: Does the storyboard vary display_mode (presenter_only, split_screen, full_animation, picture_in_picture) instead of repeating one mode? Are conversational/intro/direct-camera lines marked "presenter_only" so we don't waste money generating unnecessary animations?
-3. Creativity: Are visual descriptions, camera motions, and transitions vivid and engaging?
-4. Timeline Coverage: Are timestamps chronological, non-overlapping, and covering the transcript?
+1. Raw-Video-First Pacing (CRITICAL): Does the edit treat "presenter_only" (raw presenter + subtitles) as the baseline and trigger animation cutaways ("full_animation", "split_screen", "picture_in_picture") ONLY when the story/situation calls for a visual punch? Reject if every scene is animation or if conversational hooks aren't "presenter_only".
+2. NER Grounding: Does every scene description/action explicitly match each character's entity_type (e.g., if a character is a "monkey", never imply they are a human)?
+3. Creativity: Are animation cutaways vivid, specific, and paired with strong camera_motion and transitions?
+4. Timeline Coverage: Are timestamps chronological, non-overlapping, and covering the full transcript?
 
 Return ONLY valid JSON:
 {
