@@ -15,8 +15,10 @@ import (
 	"github.com/gin-gonic/gin"
 	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/client"
+	"reel/internal/composition"
 	"reel/internal/media"
 	"reel/internal/storage"
+	"reel/internal/story"
 	"reel/internal/temporal/workflows"
 )
 
@@ -119,6 +121,11 @@ func (h *jobHandler) upload(c *gin.Context) {
 	var uploadedKey string
 	var jobID string
 	var keywords []string
+	var style string
+	var animationMode string
+	var subtitleAnim string
+	exportCfg := composition.DefaultExportConfig()
+	hasExportOverride := false
 
 	for {
 		part, err := mr.NextPart()
@@ -137,10 +144,50 @@ func (h *jobHandler) upload(c *gin.Context) {
 			return
 		}
 
-		if part.FormName() == "keywords" {
-			rawKW, _ := io.ReadAll(io.LimitReader(part, 2048))
+		switch part.FormName() {
+		case "keywords":
+			raw, _ := io.ReadAll(io.LimitReader(part, 2048))
 			_ = part.Close()
-			keywords = parseKeywords(string(rawKW))
+			keywords = parseKeywords(string(raw))
+			continue
+		case "style":
+			raw, _ := io.ReadAll(io.LimitReader(part, 64))
+			_ = part.Close()
+			style = strings.TrimSpace(string(raw))
+			continue
+		case "animation_mode":
+			raw, _ := io.ReadAll(io.LimitReader(part, 32))
+			_ = part.Close()
+			animationMode = strings.TrimSpace(string(raw))
+			continue
+		case "subtitle_animation":
+			raw, _ := io.ReadAll(io.LimitReader(part, 32))
+			_ = part.Close()
+			subtitleAnim = strings.TrimSpace(string(raw))
+			continue
+		case "aspect_ratio":
+			raw, _ := io.ReadAll(io.LimitReader(part, 16))
+			_ = part.Close()
+			if ar := strings.TrimSpace(string(raw)); ar != "" {
+				exportCfg.AspectRatio = composition.AspectRatio(ar)
+				hasExportOverride = true
+			}
+			continue
+		case "layout":
+			raw, _ := io.ReadAll(io.LimitReader(part, 32))
+			_ = part.Close()
+			if lay := strings.TrimSpace(string(raw)); lay != "" {
+				exportCfg.Layout = composition.LayoutMode(lay)
+				hasExportOverride = true
+			}
+			continue
+		case "quality":
+			raw, _ := io.ReadAll(io.LimitReader(part, 16))
+			_ = part.Close()
+			if q := strings.TrimSpace(string(raw)); q != "" {
+				exportCfg.Quality = composition.QualityPreset(q)
+				hasExportOverride = true
+			}
 			continue
 		}
 
@@ -207,11 +254,19 @@ func (h *jobHandler) upload(c *gin.Context) {
 		return
 	}
 
-	if err := h.jobs.StartVideoJob(c.Request.Context(), workflows.VideoJobInput{
-		JobID:    jobID,
-		InputKey: uploadedKey,
-		Keywords: keywords,
-	}); err != nil {
+	wfInput := workflows.VideoJobInput{
+		JobID:             jobID,
+		InputKey:          uploadedKey,
+		Keywords:          keywords,
+		Style:             story.VisualStyle(style),
+		AnimationMode:     animationMode,
+		SubtitleAnimation: subtitleAnim,
+	}
+	if hasExportOverride {
+		wfInput.ExportConfig = &exportCfg
+	}
+
+	if err := h.jobs.StartVideoJob(c.Request.Context(), wfInput); err != nil {
 		// Clean up orphaned upload on workflow dispatch failure.
 		_ = h.storage.Delete(context.Background(), uploadedKey)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("start workflow: %v", err)})

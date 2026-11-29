@@ -22,6 +22,7 @@ import {
   StoredTranscript,
   StylePreset,
   SubtitleStyle,
+  UploadConfig,
 } from './api'
 
 type TabKey = 'storyboard' | 'transcript' | 'subtitles' | 'export'
@@ -59,9 +60,14 @@ export default function App() {
   const [uploadPct, setUploadPct] = useState<number | null>(null)
   const [dragOver, setDragOver] = useState(false)
   const [sttKeywords, setSttKeywords] = useState('')
+  const [uploadStyle, setUploadStyle] = useState('2d_cartoon')
+  const [animationMode, setAnimationMode] = useState<'procedural' | 'ai_video'>('procedural')
+  const [aspectRatio, setAspectRatio] = useState<'9:16' | '16:9' | '1:1'>('9:16')
+  const [layoutMode, setLayoutMode] = useState<UploadConfig['layout']>('vertical_40_60')
+  const [uploadSubAnim, setUploadSubAnim] = useState('pop')
   const fileRef = useRef<HTMLInputElement>(null)
   const [estDuration, setEstDuration] = useState(60)
-  const [estQuality, setEstQuality] = useState('1080p')
+  const [estQuality, setEstQuality] = useState<'720p' | '1080p' | '4k'>('1080p')
   const [estimate, setEstimate] = useState<CostEstimate | null>(null)
 
   // Active job state
@@ -92,10 +98,10 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    api.estimateCost({ duration_sec: estDuration, quality: estQuality })
+    api.estimateCost({ duration_sec: estDuration, quality: estQuality, animation_mode: animationMode })
       .then(setEstimate)
       .catch(() => {})
-  }, [estDuration, estQuality])
+  }, [estDuration, estQuality, animationMode])
 
   const loadJobArtifacts = useCallback(async (id: string) => {
     try {
@@ -149,7 +155,15 @@ export default function App() {
     setError('')
     setUploadPct(0)
     try {
-      const res = await api.uploadVideo(file, setUploadPct, sttKeywords)
+      const res = await api.uploadVideo(file, setUploadPct, {
+        keywords: sttKeywords,
+        style: uploadStyle,
+        animation_mode: animationMode,
+        aspect_ratio: aspectRatio,
+        layout: layoutMode,
+        quality: estQuality,
+        subtitle_animation: uploadSubAnim,
+      })
       setJobID(res.job_id)
       setJobInput(res.job_id)
       setUploadPct(null)
@@ -338,10 +352,99 @@ export default function App() {
           </div>
 
           <div className="card">
-            <h2 className="card-title"><DollarSign size={18} /> Pre-Flight Cost Estimator</h2>
+            <h2 className="card-title"><DollarSign size={18} /> Render Config &amp; Cost Estimator</h2>
             <div style={{ display: 'grid', gap: 12 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <label className="muted">
+                  Animation Engine
+                  <select
+                    className="select"
+                    style={{ width: '100%', marginTop: 6 }}
+                    value={animationMode}
+                    onChange={(e) => setAnimationMode(e.target.value as 'procedural' | 'ai_video')}
+                  >
+                    <option value="procedural">Procedural FFmpeg (Fast)</option>
+                    <option value="ai_video">AI Video (Kling / Minimax)</option>
+                  </select>
+                </label>
+
+                <label className="muted">
+                  Visual Style
+                  <select
+                    className="select"
+                    style={{ width: '100%', marginTop: 6 }}
+                    value={uploadStyle}
+                    onChange={(e) => setUploadStyle(e.target.value)}
+                  >
+                    {(styles.length > 0
+                      ? styles.map((s) => s.style)
+                      : ['2d_cartoon', 'anime', 'cinematic', '3d_cartoon', 'storybook', '2d_vector']
+                    ).map((st) => (
+                      <option key={st} value={st}>{st}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="muted">
+                  Aspect Ratio
+                  <select
+                    className="select"
+                    style={{ width: '100%', marginTop: 6 }}
+                    value={aspectRatio}
+                    onChange={(e) => setAspectRatio(e.target.value as '9:16' | '16:9' | '1:1')}
+                  >
+                    <option value="9:16">9:16 (Reels / Shorts)</option>
+                    <option value="16:9">16:9 (YouTube)</option>
+                    <option value="1:1">1:1 (Square)</option>
+                  </select>
+                </label>
+
+                <label className="muted">
+                  Split Layout
+                  <select
+                    className="select"
+                    style={{ width: '100%', marginTop: 6 }}
+                    value={layoutMode}
+                    onChange={(e) => setLayoutMode(e.target.value as UploadConfig['layout'])}
+                  >
+                    <option value="vertical_40_60">Vertical 60% Story / 40% You</option>
+                    <option value="vertical_50_50">Vertical 50/50 Split</option>
+                    <option value="horizontal_40_60">Horizontal 60% Story / 40% You</option>
+                    <option value="horizontal_50_50">Horizontal 50/50 Split</option>
+                  </select>
+                </label>
+
+                <label className="muted">
+                  Export Quality
+                  <select
+                    className="select"
+                    style={{ width: '100%', marginTop: 6 }}
+                    value={estQuality}
+                    onChange={(e) => setEstQuality(e.target.value as '720p' | '1080p' | '4k')}
+                  >
+                    <option value="720p">720p (Fast)</option>
+                    <option value="1080p">1080p (CRF 18 High)</option>
+                    <option value="4k">4K (Ultra HD)</option>
+                  </select>
+                </label>
+
+                <label className="muted">
+                  Subtitle Style
+                  <select
+                    className="select"
+                    style={{ width: '100%', marginTop: 6 }}
+                    value={uploadSubAnim}
+                    onChange={(e) => setUploadSubAnim(e.target.value)}
+                  >
+                    {ANIMATION_TEMPLATES.map((t) => (
+                      <option key={t} value={t}>{t}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
               <label className="muted">
-                Video Duration (seconds): <strong>{estDuration}s</strong>
+                Est. Duration (seconds): <strong>{estDuration}s</strong>
                 <input
                   type="range"
                   min={10}
@@ -353,20 +456,6 @@ export default function App() {
                 />
               </label>
 
-              <label className="muted">
-                Export Quality
-                <select
-                  className="select"
-                  style={{ width: '100%', marginTop: 6 }}
-                  value={estQuality}
-                  onChange={(e) => setEstQuality(e.target.value)}
-                >
-                  <option value="720p">720p (Fast)</option>
-                  <option value="1080p">1080p (Standard)</option>
-                  <option value="4k">4K (High Bitrate)</option>
-                </select>
-              </label>
-
               {estimate && (
                 <div style={{ background: 'var(--surface-2)', padding: 14, borderRadius: 10, border: '1px solid var(--border)' }}>
                   <div className="row" style={{ marginBottom: 8 }}>
@@ -375,7 +464,7 @@ export default function App() {
                   </div>
                   <div className="muted">
                     ~{estimate.assumptions.scene_count} scenes + {estimate.assumptions.character_count} character sheets
-                    ({estimate.assumptions.total_images} images via {estimate.assumptions.imagegen_provider})
+                    ({estimate.assumptions.total_images} images{animationMode === 'ai_video' ? ' + AI VideoGen clips' : ''})
                   </div>
                 </div>
               )}
@@ -675,6 +764,12 @@ export default function App() {
                       <span className="muted">Image Generation</span>
                       <span>${jobCost.estimate.breakdown.imagegen_usd.toFixed(4)}</span>
                     </div>
+                    {(jobCost.estimate.breakdown.videogen_usd ?? 0) > 0 && (
+                      <div className="row">
+                        <span className="muted">AI Video Generation</span>
+                        <span>${(jobCost.estimate.breakdown.videogen_usd ?? 0).toFixed(4)}</span>
+                      </div>
+                    )}
                     <div className="row">
                       <span className="muted">FFmpeg Compute</span>
                       <span>${jobCost.estimate.breakdown.compute_usd.toFixed(4)}</span>

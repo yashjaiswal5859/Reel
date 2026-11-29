@@ -23,6 +23,8 @@ type EstimateRequest struct {
 	ASRProvider      string  `json:"asr_provider,omitempty"`      // "groq" | "openai" | "deepgram"
 	LLMProvider      string  `json:"llm_provider,omitempty"`      // "groq" | "openai" | "gemini" | "anthropic" | "deepseek"
 	ImageGenProvider string  `json:"imagegen_provider,omitempty"` // "replicate" | "fal" | "openai"
+	VideoGenProvider string  `json:"videogen_provider,omitempty"` // "fal" | "replicate"
+	AnimationMode    string  `json:"animation_mode,omitempty"`    // "procedural" | "ai_video"
 	LLMTokensUsed    int     `json:"llm_tokens_used,omitempty"`   // Optional actual token usage
 }
 
@@ -31,6 +33,7 @@ type CostBreakdown struct {
 	ASRUSD      float64 `json:"asr_usd"`
 	LLMUSD      float64 `json:"llm_usd"`
 	ImageGenUSD float64 `json:"imagegen_usd"`
+	VideoGenUSD float64 `json:"videogen_usd"`
 	ComputeUSD  float64 `json:"compute_usd"`
 }
 
@@ -129,10 +132,20 @@ func Estimate(req EstimateRequest) CostEstimate {
 	totalImages := scenes + chars
 	imgUSD := float64(totalImages) * imgRate
 
+	videoUSD := 0.0
+	if strings.EqualFold(strings.TrimSpace(req.AnimationMode), "ai_video") {
+		vidProv := normalizeProvider(req.VideoGenProvider, "fal")
+		vidRate := 0.45 // ~$0.45 per 5s Kling/Minimax clip
+		if vidProv == "replicate" {
+			vidRate = 0.50
+		}
+		videoUSD = float64(scenes) * vidRate
+	}
+
 	// Base FFmpeg rendering/compositing compute ~$0.01/min * quality multiplier.
 	computeUSD := minutes * 0.01 * qMult
 
-	total := roundUSD(asrUSD + llmUSD + imgUSD + computeUSD)
+	total := roundUSD(asrUSD + llmUSD + imgUSD + videoUSD + computeUSD)
 	credits := 0
 	if total > 0 {
 		credits = int(math.Ceil(total / CreditValueUSD))
@@ -148,6 +161,7 @@ func Estimate(req EstimateRequest) CostEstimate {
 			ASRUSD:      roundUSD(asrUSD),
 			LLMUSD:      roundUSD(llmUSD),
 			ImageGenUSD: roundUSD(imgUSD),
+			VideoGenUSD: roundUSD(videoUSD),
 			ComputeUSD:  roundUSD(computeUSD),
 		},
 		Assumptions: CostAssumptions{

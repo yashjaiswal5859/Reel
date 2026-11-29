@@ -67,7 +67,7 @@ func (c *FFmpegCompositor) Compose(ctx context.Context, req ComposeRequest) erro
 	}
 	crf := req.Config.CRF
 	if crf <= 0 {
-		crf = 20
+		crf = 18
 	}
 
 	// Stream 0 = presenter (source of truth for audio & duration), Stream 1 = animation (stream_loop -1 + shortest).
@@ -80,7 +80,7 @@ func (c *FFmpegCompositor) Compose(ctx context.Context, req ComposeRequest) erro
 		"-map", "[vout]",
 		"-map", "0:a?",
 		"-c:v", "libx264",
-		"-preset", "veryfast",
+		"-preset", "medium",
 		"-crf", fmt.Sprintf("%d", crf),
 		"-r", fmt.Sprintf("%d", fps),
 		"-pix_fmt", "yuv420p",

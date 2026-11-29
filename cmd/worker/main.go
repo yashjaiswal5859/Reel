@@ -12,6 +12,7 @@ import (
 	"reel/internal/ai/asr"
 	"reel/internal/ai/imagegen"
 	"reel/internal/ai/llm"
+	"reel/internal/ai/videogen"
 	"reel/internal/animation"
 	"reel/internal/composition"
 	"reel/internal/config"
@@ -101,6 +102,11 @@ func main() {
 		MaxConcurrency: 3,
 	}
 
+	videoProvider, err := videogen.NewWithFallback(cfg.AI)
+	if err != nil {
+		log.Warn("videogen provider not initialized", "error", err)
+	}
+
 	animRenderer, err := animation.NewRenderer("ffmpeg", cfg.FFmpeg.FFmpegPath)
 	if err != nil {
 		log.Warn("animation renderer not initialized", "error", err)
@@ -108,6 +114,7 @@ func main() {
 	animActs := &activities.AnimationActivities{
 		Storage:  st,
 		Renderer: animRenderer,
+		VideoGen: videoProvider,
 	}
 
 	mediaProc := media.NewFFmpegProcessor(cfg.FFmpeg.FFmpegPath, cfg.FFmpeg.FFprobePath)

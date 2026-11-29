@@ -91,6 +91,7 @@ export interface CostEstimate {
     asr_usd: number
     llm_usd: number
     imagegen_usd: number
+    videogen_usd?: number
     compute_usd: number
   }
   assumptions: {
@@ -103,6 +104,16 @@ export interface CostEstimate {
     imagegen_provider: string
     total_images: number
   }
+}
+
+export interface UploadConfig {
+  keywords?: string
+  style?: string
+  animation_mode?: 'procedural' | 'ai_video'
+  aspect_ratio?: '9:16' | '16:9' | '1:1'
+  layout?: 'vertical_40_60' | 'vertical_50_50' | 'horizontal_40_60' | 'horizontal_50_50'
+  quality?: '720p' | '1080p' | '4k'
+  subtitle_animation?: string
 }
 
 async function reqJSON<T>(url: string, init?: RequestInit): Promise<T> {
@@ -119,7 +130,7 @@ export const api = {
 
   listStyles: () => reqJSON<{ styles: StylePreset[] }>('/api/v1/styles'),
 
-  estimateCost: (body: { duration_sec: number; quality?: string; scene_count?: number }) =>
+  estimateCost: (body: { duration_sec: number; quality?: string; scene_count?: number; animation_mode?: string }) =>
     reqJSON<CostEstimate>('/api/v1/estimate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -129,7 +140,7 @@ export const api = {
   uploadVideo: (
     file: File,
     onProgress?: (pct: number) => void,
-    keywords?: string,
+    cfg?: UploadConfig,
   ): Promise<{ job_id: string; stage: string }> =>
     new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest()
@@ -153,9 +164,13 @@ export const api = {
       }
       xhr.onerror = () => reject(new Error('Network error during upload'))
       const form = new FormData()
-      if (keywords && keywords.trim()) {
-        form.append('keywords', keywords.trim())
-      }
+      if (cfg?.keywords?.trim()) form.append('keywords', cfg.keywords.trim())
+      if (cfg?.style) form.append('style', cfg.style)
+      if (cfg?.animation_mode) form.append('animation_mode', cfg.animation_mode)
+      if (cfg?.aspect_ratio) form.append('aspect_ratio', cfg.aspect_ratio)
+      if (cfg?.layout) form.append('layout', cfg.layout)
+      if (cfg?.quality) form.append('quality', cfg.quality)
+      if (cfg?.subtitle_animation) form.append('subtitle_animation', cfg.subtitle_animation)
       form.append('video', file)
       xhr.send(form)
     }),

@@ -38,15 +38,15 @@ type ExportConfig struct {
 	CRF             int           `json:"crf"`
 }
 
-// DefaultExportConfig returns creator defaults (9:16 vertical 1080p, 50/50 split).
+// DefaultExportConfig returns creator defaults (9:16 vertical 1080p, 40/60 split, CRF 18).
 func DefaultExportConfig() ExportConfig {
 	return ExportConfig{
 		AspectRatio:    Aspect9x16,
 		Quality:        Quality1080p,
-		Layout:         LayoutVertical5050,
+		Layout:         LayoutVertical4060,
 		PresenterFirst: false, // Story animation on top, presenter on bottom
 		FPS:            30,
-		CRF:            20,
+		CRF:            18,
 	}
 }
 

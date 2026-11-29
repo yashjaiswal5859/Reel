@@ -53,21 +53,47 @@ func (r *FFmpegRenderer) RenderTimeline(ctx context.Context, tl *Timeline, scene
 		}
 
 		clipPath := filepath.Join(tmpDir, fmt.Sprintf("scene_%03d.mp4", i))
-		filter := BuildSceneFilter(sc, tl.Width, tl.Height, tl.FPS)
 		durStr := fmt.Sprintf("%.3f", sc.DurationSec)
+		ext := strings.ToLower(filepath.Ext(imgPath))
 
-		if err := r.runFFmpeg(ctx,
-			"-y",
-			"-i", imgPath,
-			"-vf", filter,
-			"-t", durStr,
-			"-c:v", "libx264",
-			"-preset", "veryfast",
-			"-pix_fmt", "yuv420p",
-			"-r", fmt.Sprintf("%d", tl.FPS),
-			clipPath,
-		); err != nil {
-			return fmt.Errorf("render scene %s: %w", sc.SceneID, err)
+		if ext == ".mp4" || ext == ".mov" || ext == ".webm" {
+			// Normalize pre-generated AI video clip to target dimensions, FPS, and exact scene duration.
+			vidFilter := fmt.Sprintf(
+				"scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,eq=contrast=1.03:saturation=1.06,format=yuv420p",
+				tl.Width, tl.Height, tl.Width, tl.Height,
+			)
+			if err := r.runFFmpeg(ctx,
+				"-y",
+				"-stream_loop", "-1",
+				"-i", imgPath,
+				"-t", durStr,
+				"-vf", vidFilter,
+				"-an",
+				"-c:v", "libx264",
+				"-preset", "medium",
+				"-crf", "18",
+				"-pix_fmt", "yuv420p",
+				"-r", fmt.Sprintf("%d", tl.FPS),
+				clipPath,
+			); err != nil {
+				return fmt.Errorf("normalize video scene %s: %w", sc.SceneID, err)
+			}
+		} else {
+			filter := BuildSceneFilter(sc, tl.Width, tl.Height, tl.FPS)
+			if err := r.runFFmpeg(ctx,
+				"-y",
+				"-i", imgPath,
+				"-vf", filter,
+				"-t", durStr,
+				"-c:v", "libx264",
+				"-preset", "medium",
+				"-crf", "18",
+				"-pix_fmt", "yuv420p",
+				"-r", fmt.Sprintf("%d", tl.FPS),
+				clipPath,
+			); err != nil {
+				return fmt.Errorf("render scene %s: %w", sc.SceneID, err)
+			}
 		}
 		clipPaths = append(clipPaths, clipPath)
 	}
@@ -131,7 +157,7 @@ func BuildSceneFilter(sc ScenePlan, width, height, fps int) string {
 		filters = append(filters, "eq=brightness=0.05:saturation=0.85")
 	}
 
-	filters = append(filters, "format=yuv420p")
+	filters = append(filters, "eq=contrast=1.04:saturation=1.08", "unsharp=5:5:0.35:5:5:0.0", "format=yuv420p")
 	return strings.Join(filters, ",")
 }
 
@@ -187,7 +213,8 @@ func (r *FFmpegRenderer) stitchWithTransitions(ctx context.Context, scenes []Sce
 		"-filter_complex", fc.String(),
 		"-map", "[vout]",
 		"-c:v", "libx264",
-		"-preset", "veryfast",
+		"-preset", "medium",
+		"-crf", "18",
 		"-pix_fmt", "yuv420p",
 		"-movflags", "+faststart",
 		outputPath,

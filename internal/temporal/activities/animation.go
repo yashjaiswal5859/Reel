@@ -3,13 +3,18 @@ package activities
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
+	"time"
 
 	"go.temporal.io/sdk/temporal"
+	"reel/internal/ai/videogen"
 	"reel/internal/animation"
 	"reel/internal/storage"
 )
@@ -18,12 +23,14 @@ import (
 type AnimationActivities struct {
 	Storage  storage.Strategy
 	Renderer animation.RendererStrategy
+	VideoGen videogen.Strategy
 }
 
 // AnimationInput specifies the job, storyboard, and target animation panel dimensions.
 type AnimationInput struct {
 	JobID         string `json:"job_id"`
 	StoryboardKey string `json:"storyboard_key"`
+	AnimationMode string `json:"animation_mode,omitempty"` // "procedural" | "ai_video"
 	Width         int    `json:"width,omitempty"`
 	Height        int    `json:"height,omitempty"`
 	FPS           int    `json:"fps,omitempty"`
@@ -89,6 +96,10 @@ func (a *AnimationActivities) RenderAnimation(ctx context.Context, input Animati
 		sceneImgPaths[sc.SceneID] = localImg
 	}
 
+	if strings.EqualFold(input.AnimationMode, "ai_video") && a.VideoGen != nil {
+		a.generateSceneVideoClips(ctx, tl, &sbDoc, tmpDir, sceneImgPaths)
+	}
+
 	localOut := filepath.Join(tmpDir, "animation.mp4")
 	if err := a.Renderer.RenderTimeline(ctx, tl, sceneImgPaths, localOut); err != nil {
 		return nil, fmt.Errorf("render animation: %w", err)
@@ -136,4 +147,77 @@ func (a *AnimationActivities) uploadFromFile(ctx context.Context, srcPath, key, 
 		return err
 	}
 	return a.Storage.Put(ctx, key, f, info.Size(), contentType)
+}
+
+func (a *AnimationActivities) generateSceneVideoClips(ctx context.Context, tl *animation.Timeline, sbDoc *StoredStoryboard, tmpDir string, sceneMediaPaths map[string]string) {
+	promptByScene := make(map[string]string)
+	if sbDoc != nil && sbDoc.Storyboard != nil {
+		for _, sc := range sbDoc.Storyboard.Scenes {
+			p := sc.Prompt
+			if p == "" {
+				p = sc.Description
+			}
+			promptByScene[sc.SceneID] = p
+		}
+	}
+
+	sem := make(chan struct{}, 2)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+
+	for _, sc := range tl.Scenes {
+		wg.Add(1)
+		go func(scene animation.ScenePlan) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
+			}
+
+			mu.Lock()
+			imgPath := sceneMediaPaths[scene.SceneID]
+			mu.Unlock()
+
+			srcURL, err := a.resolveSourceImageURL(ctx, scene.ImageKey, imgPath)
+			if err != nil {
+				return
+			}
+
+			prompt := promptByScene[scene.SceneID]
+			if prompt == "" {
+				prompt = "smooth cinematic animation matching scene motion"
+			}
+
+			resp, err := a.VideoGen.Generate(ctx, videogen.GenerateRequest{
+				Prompt:         prompt,
+				SourceImageURL: srcURL,
+				DurationSec:    scene.DurationSec,
+			})
+			if err != nil || len(resp.VideoBytes) == 0 {
+				return // graceful fallback to procedural FFmpeg zoompan
+			}
+
+			clipPath := filepath.Join(tmpDir, scene.SceneID+"_ai.mp4")
+			if err := os.WriteFile(clipPath, resp.VideoBytes, 0600); err != nil {
+				return
+			}
+			mu.Lock()
+			sceneMediaPaths[scene.SceneID] = clipPath
+			mu.Unlock()
+		}(sc)
+	}
+	wg.Wait()
+}
+
+func (a *AnimationActivities) resolveSourceImageURL(ctx context.Context, storageKey, localPath string) (string, error) {
+	if u, err := a.Storage.URL(ctx, storageKey, 30*time.Minute); err == nil && strings.HasPrefix(u, "http") {
+		return u, nil
+	}
+	data, err := os.ReadFile(localPath)
+	if err != nil {
+		return "", err
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(data), nil
 }

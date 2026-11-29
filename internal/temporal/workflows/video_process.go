@@ -7,6 +7,8 @@ import (
 	"go.temporal.io/sdk/workflow"
 	"reel/internal/composition"
 	"reel/internal/media"
+	"reel/internal/story"
+	"reel/internal/subtitles"
 	"reel/internal/temporal/activities"
 )
 
@@ -16,10 +18,13 @@ const (
 
 // VideoJobInput starts a stateless upload-to-result video processing workflow.
 type VideoJobInput struct {
-	JobID        string                    `json:"job_id"`
-	InputKey     string                    `json:"input_key"`
-	Keywords     []string                  `json:"keywords,omitempty"`
-	ExportConfig *composition.ExportConfig `json:"export_config,omitempty"`
+	JobID             string                    `json:"job_id"`
+	InputKey          string                    `json:"input_key"`
+	Keywords          []string                  `json:"keywords,omitempty"`
+	Style             story.VisualStyle         `json:"style,omitempty"`
+	AnimationMode     string                    `json:"animation_mode,omitempty"` // "procedural" | "ai_video"
+	SubtitleAnimation string                    `json:"subtitle_animation,omitempty"`
+	ExportConfig      *composition.ExportConfig `json:"export_config,omitempty"`
 }
 
 // VideoProcessingWorkflow orchestrates video preprocessing (and future AI stages).
@@ -92,12 +97,20 @@ func VideoProcessingWorkflow(ctx workflow.Context, input VideoJobInput) (*media.
 	status.Stage = media.StageGeneratingSubtitles
 	status.Progress = 80
 
+	var subStyle *subtitles.StyleConfig
+	if input.SubtitleAnimation != "" {
+		cfg := subtitles.DefaultStyle()
+		cfg.Template = input.SubtitleAnimation
+		subStyle = &cfg
+	}
+
 	var subOut activities.SubtitleOutput
 	var subActs *activities.SubtitleActivities
 	if err := workflow.ExecuteActivity(actCtx, subActs.GenerateSubtitles, activities.SubtitleInput{
 		JobID:         input.JobID,
 		TranscriptKey: asrOut.TranscriptKey,
 		Metadata:      &meta,
+		Style:         subStyle,
 	}).Get(ctx, &subOut); err != nil {
 		status.Stage = media.StageFailed
 		status.Error = err.Error()
@@ -115,6 +128,7 @@ func VideoProcessingWorkflow(ctx workflow.Context, input VideoJobInput) (*media.
 		JobID:            input.JobID,
 		TranscriptKey:    asrOut.TranscriptKey,
 		VideoDurationSec: meta.DurationSec,
+		Style:            input.Style,
 	}).Get(ctx, &storyOut); err != nil {
 		status.Stage = media.StageFailed
 		status.Error = err.Error()
@@ -156,6 +170,7 @@ func VideoProcessingWorkflow(ctx workflow.Context, input VideoJobInput) (*media.
 	if err := workflow.ExecuteActivity(actCtx, animActs.RenderAnimation, activities.AnimationInput{
 		JobID:         input.JobID,
 		StoryboardKey: storyOut.StoryboardKey,
+		AnimationMode: input.AnimationMode,
 		Width:         1080,
 		Height:        1080,
 		FPS:           30,
