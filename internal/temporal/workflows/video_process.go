@@ -13,14 +13,21 @@ import (
 )
 
 const (
-	QueryJobStatus = "status"
+	QueryJobStatus        = "status"
+	SignalConfirmTimeline = "confirm_timeline"
 )
+
+// ConfirmTimelineSignal delivers user-selected animation ranges for manual direction mode.
+type ConfirmTimelineSignal struct {
+	Selections []activities.ManualTimelineSelection `json:"selections"`
+}
 
 // VideoJobInput starts a stateless upload-to-result video processing workflow.
 type VideoJobInput struct {
 	JobID             string                    `json:"job_id"`
 	InputKey          string                    `json:"input_key"`
 	Keywords          []string                  `json:"keywords,omitempty"`
+	DirectionMode     string                    `json:"direction_mode,omitempty"` // "auto" | "manual"
 	Style             story.VisualStyle         `json:"style,omitempty"`
 	AnimationMode     string                    `json:"animation_mode,omitempty"` // "procedural" | "ai_video"
 	SubtitleAnimation string                    `json:"subtitle_animation,omitempty"`
@@ -119,20 +126,42 @@ func VideoProcessingWorkflow(ctx workflow.Context, input VideoJobInput) (*media.
 
 	status.SubtitlesKey = subOut.SubtitlesKey
 	status.SubtitlesASSKey = subOut.SubtitlesASSKey
-	status.Stage = media.StageGeneratingStoryboard
-	status.Progress = 90
 
 	var storyOut activities.StoryOutput
 	var storyActs *activities.StoryActivities
-	if err := workflow.ExecuteActivity(actCtx, storyActs.GenerateStoryboard, activities.StoryInput{
-		JobID:            input.JobID,
-		TranscriptKey:    asrOut.TranscriptKey,
-		VideoDurationSec: meta.DurationSec,
-		Style:            input.Style,
-	}).Get(ctx, &storyOut); err != nil {
-		status.Stage = media.StageFailed
-		status.Error = err.Error()
-		return &status, err
+	if input.DirectionMode == "manual" {
+		status.Stage = media.StageAwaitingTimeline
+		status.Progress = 85
+
+		var sig ConfirmTimelineSignal
+		workflow.GetSignalChannel(ctx, SignalConfirmTimeline).Receive(ctx, &sig)
+
+		status.Stage = media.StageGeneratingStoryboard
+		status.Progress = 90
+		if err := workflow.ExecuteActivity(actCtx, storyActs.BuildManualStoryboard, activities.ManualStoryInput{
+			JobID:            input.JobID,
+			TranscriptKey:    asrOut.TranscriptKey,
+			VideoDurationSec: meta.DurationSec,
+			Style:            input.Style,
+			Selections:       sig.Selections,
+		}).Get(ctx, &storyOut); err != nil {
+			status.Stage = media.StageFailed
+			status.Error = err.Error()
+			return &status, err
+		}
+	} else {
+		status.Stage = media.StageGeneratingStoryboard
+		status.Progress = 90
+		if err := workflow.ExecuteActivity(actCtx, storyActs.GenerateStoryboard, activities.StoryInput{
+			JobID:            input.JobID,
+			TranscriptKey:    asrOut.TranscriptKey,
+			VideoDurationSec: meta.DurationSec,
+			Style:            input.Style,
+		}).Get(ctx, &storyOut); err != nil {
+			status.Stage = media.StageFailed
+			status.Error = err.Error()
+			return &status, err
+		}
 	}
 
 	status.StoryboardKey = storyOut.StoryboardKey
@@ -209,5 +238,91 @@ func VideoProcessingWorkflow(ctx workflow.Context, input VideoJobInput) (*media.
 	status.Stage = media.StageCompleted
 	status.Progress = 100
 
+	return &status, nil
+}
+
+// ReRenderInput re-renders animation and final composition after timeline/scene prompt edits.
+type ReRenderInput struct {
+	JobID            string                    `json:"job_id"`
+	InputKey         string                    `json:"input_key"`
+	StoryboardKey    string                    `json:"storyboard_key"`
+	SubtitlesASSKey  string                    `json:"subtitles_ass_key"`
+	AnimationMode    string                    `json:"animation_mode,omitempty"`
+	ExpectedDuration float64                   `json:"expected_duration_sec"`
+	ExportConfig     *composition.ExportConfig `json:"export_config,omitempty"`
+}
+
+// ReRenderWorkflow re-runs animation rendering and final composition for an existing job.
+func ReRenderWorkflow(ctx workflow.Context, input ReRenderInput) (*media.JobStatus, error) {
+	status := media.JobStatus{
+		JobID:           input.JobID,
+		Stage:           media.StageAnimating,
+		Progress:        95,
+		InputKey:        input.InputKey,
+		StoryboardKey:   input.StoryboardKey,
+		SubtitlesASSKey: input.SubtitlesASSKey,
+	}
+
+	if err := workflow.SetQueryHandler(ctx, QueryJobStatus, func() (media.JobStatus, error) {
+		return status, nil
+	}); err != nil {
+		return nil, err
+	}
+
+	ao := workflow.ActivityOptions{
+		StartToCloseTimeout: 5 * time.Minute,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval:        2 * time.Second,
+			BackoffCoefficient:     2.0,
+			MaximumInterval:        30 * time.Second,
+			MaximumAttempts:        3,
+			NonRetryableErrorTypes: []string{"InvalidMediaError", "ConfigError"},
+		},
+	}
+	actCtx := workflow.WithActivityOptions(ctx, ao)
+
+	var animOut activities.AnimationOutput
+	var animActs *activities.AnimationActivities
+	if err := workflow.ExecuteActivity(actCtx, animActs.RenderAnimation, activities.AnimationInput{
+		JobID:         input.JobID,
+		StoryboardKey: input.StoryboardKey,
+		AnimationMode: input.AnimationMode,
+		Width:         1080,
+		Height:        1080,
+		FPS:           30,
+	}).Get(ctx, &animOut); err != nil {
+		status.Stage = media.StageFailed
+		status.Error = err.Error()
+		return &status, err
+	}
+
+	status.AnimationKey = animOut.AnimationVideoKey
+	status.Stage = media.StageComposing
+	status.Progress = 98
+
+	exportCfg := composition.DefaultExportConfig()
+	if input.ExportConfig != nil {
+		exportCfg = *input.ExportConfig
+	}
+
+	var compOut activities.ComposeOutput
+	var compActs *activities.ComposeActivities
+	if err := workflow.ExecuteActivity(actCtx, compActs.ComposeFinalVideo, activities.ComposeInput{
+		JobID:             input.JobID,
+		InputKey:          input.InputKey,
+		AnimationVideoKey: animOut.AnimationVideoKey,
+		SubtitlesASSKey:   input.SubtitlesASSKey,
+		StoryboardKey:     input.StoryboardKey,
+		ExpectedDuration:  input.ExpectedDuration,
+		ExportConfig:      exportCfg,
+	}).Get(ctx, &compOut); err != nil {
+		status.Stage = media.StageFailed
+		status.Error = err.Error()
+		return &status, err
+	}
+
+	status.FinalVideoKey = compOut.FinalVideoKey
+	status.Stage = media.StageCompleted
+	status.Progress = 100
 	return &status, nil
 }

@@ -13,6 +13,7 @@ import (
 	"reel/internal/logger"
 	"reel/internal/media"
 	"reel/internal/storage"
+	"reel/internal/temporal/activities"
 	"reel/internal/temporal/workflows"
 
 	"github.com/stretchr/testify/assert"
@@ -33,6 +34,14 @@ func (s *stubStageJobService) GetJobStatus(_ context.Context, _ string) (*media.
 
 func (s *stubStageJobService) CancelJob(_ context.Context, _ string) error {
 	return nil
+}
+
+func (s *stubStageJobService) ConfirmTimeline(_ context.Context, _ string, _ []activities.ManualTimelineSelection) error {
+	return nil
+}
+
+func (s *stubStageJobService) StartReRender(_ context.Context, input workflows.ReRenderInput) (string, error) {
+	return input.JobID + "-rerender-1", nil
 }
 
 func TestStages_Transparency(t *testing.T) {

@@ -49,9 +49,10 @@ type ScenePatch struct {
 
 // RegenerateSceneRequest holds optional overrides when regenerating a single scene illustration.
 type RegenerateSceneRequest struct {
-	Prompt string `json:"prompt,omitempty"`
-	Width  int    `json:"width,omitempty"`
-	Height int    `json:"height,omitempty"`
+	Prompt       string `json:"prompt,omitempty"`
+	RefinePrompt string `json:"refine_prompt,omitempty"`
+	Width        int    `json:"width,omitempty"`
+	Height       int    `json:"height,omitempty"`
 }
 
 // UpdateStyleRequest sets a job's storyboard visual style.
@@ -236,6 +237,14 @@ func (h *storyboardHandler) regenerateScene(c *gin.Context) {
 	prompt, neg := story.BuildScenePrompt(sc, doc.Storyboard.CharacterBible, doc.Storyboard.Style)
 	if strings.TrimSpace(req.Prompt) != "" {
 		prompt = strings.TrimSpace(req.Prompt)
+	} else if strings.TrimSpace(req.RefinePrompt) != "" {
+		base := prompt
+		if strings.TrimSpace(sc.Prompt) != "" {
+			base = strings.TrimSpace(sc.Prompt)
+		}
+		ref := strings.TrimSpace(req.RefinePrompt)
+		prompt = base + ", refinement: " + ref
+		sc.Description = strings.TrimSpace(sc.Description) + " (" + ref + ")"
 	}
 
 	var refs []string

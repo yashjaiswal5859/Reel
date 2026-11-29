@@ -43,6 +43,7 @@ var stageOrder = map[media.JobStage]int{
 	media.StageTranscribed:          2,
 	media.StageGeneratingSubtitles:  3,
 	media.StageSubtitlesReady:       3,
+	media.StageAwaitingTimeline:     4,
 	media.StageGeneratingStoryboard: 4,
 	media.StageStoryboardReady:      4,
 	media.StageGeneratingImages:     5,

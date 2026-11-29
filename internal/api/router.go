@@ -78,6 +78,8 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 		v1.GET("/jobs/:id", jh.getStatus)
 		v1.GET("/jobs/:id/stages", jh.getStages)
 		v1.GET("/jobs/:id/cost", ch.getJobCost)
+		v1.POST("/jobs/:id/timeline/confirm", jh.confirmTimeline)
+		v1.POST("/jobs/:id/render", jh.reRender)
 		v1.DELETE("/jobs/:id", jh.cancel)
 		v1.GET("/jobs/:id/transcript", th.get)
 		v1.PUT("/jobs/:id/transcript", th.update)

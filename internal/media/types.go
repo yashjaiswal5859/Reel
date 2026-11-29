@@ -30,6 +30,7 @@ const (
 	StageTranscribed         JobStage = "transcribed"
 	StageGeneratingSubtitles  JobStage = "generating_subtitles"
 	StageSubtitlesReady       JobStage = "subtitles_ready"
+	StageAwaitingTimeline     JobStage = "awaiting_timeline"
 	StageGeneratingStoryboard JobStage = "generating_storyboard"
 	StageStoryboardReady      JobStage = "storyboard_ready"
 	StageGeneratingImages     JobStage = "generating_images"

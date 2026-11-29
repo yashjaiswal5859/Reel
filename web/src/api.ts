@@ -109,12 +109,31 @@ export interface CostEstimate {
 
 export interface UploadConfig {
   keywords?: string
+  direction_mode?: 'auto' | 'manual'
   style?: string
   animation_mode?: 'procedural' | 'ai_video'
   aspect_ratio?: '9:16' | '16:9' | '1:1'
   layout?: 'vertical_40_60' | 'vertical_50_50' | 'horizontal_40_60' | 'horizontal_50_50'
   quality?: '720p' | '1080p' | '4k'
   subtitle_animation?: string
+}
+
+export interface JobStatusResponse {
+  job_id: string
+  stage: string
+  progress: number
+  input_key: string
+  final_video_key?: string
+  metadata?: { duration_sec: number; width: number; height: number; fps: number }
+  error?: string
+}
+
+export interface ManualTimelineSelection {
+  id?: string
+  start_sec: number
+  end_sec: number
+  display_mode: 'split_screen' | 'full_animation' | 'picture_in_picture'
+  prompt: string
 }
 
 async function reqJSON<T>(url: string, init?: RequestInit): Promise<T> {
@@ -166,6 +185,7 @@ export const api = {
       xhr.onerror = () => reject(new Error('Network error during upload'))
       const form = new FormData()
       if (cfg?.keywords?.trim()) form.append('keywords', cfg.keywords.trim())
+      if (cfg?.direction_mode) form.append('direction_mode', cfg.direction_mode)
       if (cfg?.style) form.append('style', cfg.style)
       if (cfg?.animation_mode) form.append('animation_mode', cfg.animation_mode)
       if (cfg?.aspect_ratio) form.append('aspect_ratio', cfg.aspect_ratio)
@@ -177,6 +197,22 @@ export const api = {
     }),
 
   getStages: (jobID: string) => reqJSON<JobStagesResponse>(`/api/v1/jobs/${encodeURIComponent(jobID)}/stages`),
+
+  getJobStatus: (jobID: string) => reqJSON<JobStatusResponse>(`/api/v1/jobs/${encodeURIComponent(jobID)}`),
+
+  confirmTimeline: (jobID: string, selections: ManualTimelineSelection[]) =>
+    reqJSON<{ job_id: string; status: string }>(`/api/v1/jobs/${encodeURIComponent(jobID)}/timeline/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ selections }),
+    }),
+
+  reRender: (jobID: string, body?: { animation_mode?: string }) =>
+    reqJSON<{ job_id: string; render_id: string; status: string }>(`/api/v1/jobs/${encodeURIComponent(jobID)}/render`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {}),
+    }),
 
   cancelJob: (jobID: string) =>
     reqJSON<{ job_id: string; status: string }>(`/api/v1/jobs/${encodeURIComponent(jobID)}`, { method: 'DELETE' }),
@@ -196,6 +232,7 @@ export const api = {
       description: string
       duration_sec: number
       visual_type: string
+      display_mode: string
       camera_motion: string
       transition: string
       actions: string[]
@@ -210,13 +247,13 @@ export const api = {
       },
     ),
 
-  regenerateScene: (jobID: string, sceneID: string, prompt?: string) =>
+  regenerateScene: (jobID: string, sceneID: string, opts?: { prompt?: string; refine_prompt?: string }) =>
     reqJSON<{ scene: SceneCard }>(
       `/api/v1/jobs/${encodeURIComponent(jobID)}/storyboard/scenes/${encodeURIComponent(sceneID)}/regenerate`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(prompt ? { prompt } : {}),
+        body: JSON.stringify(opts || {}),
       },
     ),
 

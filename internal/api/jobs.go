@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	enumspb "go.temporal.io/api/enums/v1"
@@ -19,6 +20,7 @@ import (
 	"reel/internal/media"
 	"reel/internal/storage"
 	"reel/internal/story"
+	"reel/internal/temporal/activities"
 	"reel/internal/temporal/workflows"
 )
 
@@ -27,6 +29,8 @@ type JobService interface {
 	StartVideoJob(ctx context.Context, input workflows.VideoJobInput) error
 	GetJobStatus(ctx context.Context, jobID string) (*media.JobStatus, error)
 	CancelJob(ctx context.Context, jobID string) error
+	ConfirmTimeline(ctx context.Context, jobID string, selections []activities.ManualTimelineSelection) error
+	StartReRender(ctx context.Context, input workflows.ReRenderInput) (string, error)
 }
 
 // TemporalJobService implements JobService using the Temporal Go SDK.
@@ -94,6 +98,24 @@ func (s *TemporalJobService) CancelJob(ctx context.Context, jobID string) error 
 	return s.client.CancelWorkflow(ctx, jobID, "")
 }
 
+func (s *TemporalJobService) ConfirmTimeline(ctx context.Context, jobID string, selections []activities.ManualTimelineSelection) error {
+	return s.client.SignalWorkflow(ctx, jobID, "", workflows.SignalConfirmTimeline, workflows.ConfirmTimelineSignal{
+		Selections: selections,
+	})
+}
+
+func (s *TemporalJobService) StartReRender(ctx context.Context, input workflows.ReRenderInput) (string, error) {
+	renderID := fmt.Sprintf("%s-rerender-%d", input.JobID, time.Now().UnixMilli())
+	opts := client.StartWorkflowOptions{
+		ID:        renderID,
+		TaskQueue: s.taskQueue,
+	}
+	if _, err := s.client.ExecuteWorkflow(ctx, opts, workflows.ReRenderWorkflow, input); err != nil {
+		return "", err
+	}
+	return renderID, nil
+}
+
 type jobHandler struct {
 	storage        storage.Strategy
 	jobs           JobService
@@ -121,6 +143,7 @@ func (h *jobHandler) upload(c *gin.Context) {
 	var uploadedKey string
 	var jobID string
 	var keywords []string
+	var directionMode string
 	var style string
 	var animationMode string
 	var subtitleAnim string
@@ -149,6 +172,11 @@ func (h *jobHandler) upload(c *gin.Context) {
 			raw, _ := io.ReadAll(io.LimitReader(part, 2048))
 			_ = part.Close()
 			keywords = parseKeywords(string(raw))
+			continue
+		case "direction_mode":
+			raw, _ := io.ReadAll(io.LimitReader(part, 32))
+			_ = part.Close()
+			directionMode = strings.TrimSpace(string(raw))
 			continue
 		case "style":
 			raw, _ := io.ReadAll(io.LimitReader(part, 64))
@@ -258,6 +286,7 @@ func (h *jobHandler) upload(c *gin.Context) {
 		JobID:             jobID,
 		InputKey:          uploadedKey,
 		Keywords:          keywords,
+		DirectionMode:     directionMode,
 		Style:             story.VisualStyle(style),
 		AnimationMode:     animationMode,
 		SubtitleAnimation: subtitleAnim,
@@ -306,6 +335,69 @@ func (h *jobHandler) cancel(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"job_id": jobID, "status": "cancelling"})
+}
+
+func (h *jobHandler) confirmTimeline(c *gin.Context) {
+	if h.jobs == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "job service not configured"})
+		return
+	}
+	jobID := c.Param("id")
+	var body struct {
+		Selections []activities.ManualTimelineSelection `json:"selections"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("invalid timeline selections: %v", err)})
+		return
+	}
+	if err := h.jobs.ConfirmTimeline(c.Request.Context(), jobID, body.Selections); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("confirm timeline: %v", err)})
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{"job_id": jobID, "status": "timeline_confirmed"})
+}
+
+func (h *jobHandler) reRender(c *gin.Context) {
+	if h.jobs == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "job service not configured"})
+		return
+	}
+	jobID := c.Param("id")
+	status, err := h.jobs.GetJobStatus(c.Request.Context(), jobID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": fmt.Sprintf("job %q not found: %v", jobID, err)})
+		return
+	}
+	if status.StoryboardKey == "" || status.InputKey == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "job storyboard is not ready to re-render"})
+		return
+	}
+
+	var body struct {
+		AnimationMode string                    `json:"animation_mode,omitempty"`
+		ExportConfig  *composition.ExportConfig `json:"export_config,omitempty"`
+	}
+	_ = c.ShouldBindJSON(&body)
+
+	var expDur float64
+	if status.Metadata != nil {
+		expDur = status.Metadata.DurationSec
+	}
+
+	renderID, err := h.jobs.StartReRender(c.Request.Context(), workflows.ReRenderInput{
+		JobID:            jobID,
+		InputKey:         status.InputKey,
+		StoryboardKey:    status.StoryboardKey,
+		SubtitlesASSKey:  status.SubtitlesASSKey,
+		AnimationMode:    body.AnimationMode,
+		ExpectedDuration: expDur,
+		ExportConfig:     body.ExportConfig,
+	})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("start re-render: %v", err)})
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{"job_id": jobID, "render_id": renderID, "status": "rerendering"})
 }
 
 func newJobID() (string, error) {

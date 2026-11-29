@@ -18,12 +18,14 @@ import {
   api,
   CostEstimate,
   JobStagesResponse,
+  JobStatusResponse,
   SceneCard,
   StoredTranscript,
   StylePreset,
   SubtitleStyle,
   UploadConfig,
 } from './api'
+import { TimelineEditor } from './TimelineEditor'
 
 type TabKey = 'storyboard' | 'transcript' | 'subtitles' | 'export'
 
@@ -67,6 +69,7 @@ export default function App() {
   const [uploadPct, setUploadPct] = useState<number | null>(null)
   const [dragOver, setDragOver] = useState(false)
   const [sttKeywords, setSttKeywords] = useState('')
+  const [directionMode, setDirectionMode] = useState<'auto' | 'manual'>('auto')
   const [uploadStyle, setUploadStyle] = useState('2d_cartoon')
   const [animationMode, setAnimationMode] = useState<'procedural' | 'ai_video'>('procedural')
   const [aspectRatio, setAspectRatio] = useState<'9:16' | '16:9' | '1:1'>('9:16')
@@ -78,6 +81,8 @@ export default function App() {
 
   // Active job state
   const [stages, setStages] = useState<JobStagesResponse | null>(null)
+  const [jobStatus, setJobStatus] = useState<JobStatusResponse | null>(null)
+  const [rerendering, setRerendering] = useState(false)
   const [styles, setStyles] = useState<StylePreset[]>([])
   const [selectedStyle, setSelectedStyle] = useState('2d_cartoon')
   const [scenes, setScenes] = useState<SceneCard[]>([])
@@ -139,10 +144,14 @@ export default function App() {
 
     const poll = async () => {
       try {
-        const st = await api.getStages(jobID)
+        const [st, js] = await Promise.all([
+          api.getStages(jobID),
+          api.getJobStatus(jobID).catch(() => null),
+        ])
         if (!active) return
         setStages(st)
-        if (['storyboard_ready', 'generating_images', 'images_ready', 'animating', 'composing', 'completed'].includes(st.stage)) {
+        if (js) setJobStatus(js)
+        if (['awaiting_timeline', 'storyboard_ready', 'generating_images', 'images_ready', 'animating', 'composing', 'completed'].includes(st.stage)) {
           loadJobArtifacts(jobID)
         }
       } catch (e) {
@@ -164,6 +173,7 @@ export default function App() {
     try {
       const res = await api.uploadVideo(file, setUploadPct, {
         keywords: sttKeywords,
+        direction_mode: directionMode,
         style: uploadStyle,
         animation_mode: animationMode,
         aspect_ratio: aspectRatio,
@@ -205,6 +215,46 @@ export default function App() {
       setError((e as Error).message)
     } finally {
       setBusyScene(null)
+    }
+  }
+
+  const handleRefineScene = async (sceneID: string, refinePrompt: string) => {
+    setBusyScene(sceneID)
+    setError('')
+    try {
+      await api.regenerateScene(jobID, sceneID, { refine_prompt: refinePrompt })
+      await loadJobArtifacts(jobID)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusyScene(null)
+    }
+  }
+
+  const handleReRender = async () => {
+    if (!jobID) return
+    setRerendering(true)
+    setError('')
+    try {
+      const res = await api.reRender(jobID, { animation_mode: animationMode })
+      const pollRender = async () => {
+        for (let i = 0; i < 120; i++) {
+          await new Promise((r) => setTimeout(r, 2000))
+          const st = await api.getJobStatus(res.render_id)
+          if (st.stage === 'completed') {
+            await loadJobArtifacts(jobID)
+            return
+          }
+          if (st.stage === 'failed' || st.stage === 'cancelled') {
+            throw new Error(st.error || `Re-render ${st.stage}`)
+          }
+        }
+      }
+      await pollRender()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setRerendering(false)
     }
   }
 
@@ -361,6 +411,19 @@ export default function App() {
           <div className="card">
             <h2 className="card-title"><DollarSign size={18} /> Render Config &amp; Cost Estimator</h2>
             <div style={{ display: 'grid', gap: 12 }}>
+              <label className="muted">
+                Direction Mode (Who picks where animation appears?)
+                <select
+                  className="select"
+                  style={{ width: '100%', marginTop: 6 }}
+                  value={directionMode}
+                  onChange={(e) => setDirectionMode(e.target.value as 'auto' | 'manual')}
+                >
+                  <option value="auto">AI Auto-Direct (AI decides when to animate vs raw video)</option>
+                  <option value="manual">Manual Timeline (Filmora-style: you select ranges + prompts)</option>
+                </select>
+              </label>
+
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                 <label className="muted">
                   Animation Engine
@@ -522,6 +585,22 @@ export default function App() {
 
           {tab === 'storyboard' && (
             <div>
+              <TimelineEditor
+                jobID={jobID}
+                stage={stages?.stage || jobStatus?.stage || ''}
+                inputKey={jobStatus?.input_key}
+                durationSec={jobStatus?.metadata?.duration_sec || 0}
+                transcript={transcriptDoc}
+                scenes={scenes}
+                onConfirmed={() => {
+                  api.getStages(jobID).then(setStages).catch(() => {})
+                }}
+                onRefineScene={handleRefineScene}
+                onReRender={handleReRender}
+                busyScene={busyScene}
+                rerendering={rerendering}
+              />
+
               <div className="card" style={{ marginBottom: 18 }}>
                 <div className="row" style={{ flexWrap: 'wrap' }}>
                   <div>

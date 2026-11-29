@@ -129,6 +129,7 @@ func main() {
 
 	w.RegisterWorkflow(workflows.HelloWorkflow)
 	w.RegisterWorkflow(workflows.VideoProcessingWorkflow)
+	w.RegisterWorkflow(workflows.ReRenderWorkflow)
 	w.RegisterActivity(activities.HelloActivity)
 	w.RegisterActivity(prepActs)
 	w.RegisterActivity(asrActs)
