@@ -1,5 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import '@elah/timeline/styles.css'
+import '@elah/editor/styles.css'
 import './index.css'
 import App from './App.tsx'
 
