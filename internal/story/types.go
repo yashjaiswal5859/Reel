@@ -28,6 +28,16 @@ const (
 	VisualStaticMotion       VisualType = "static_motion"
 )
 
+// DisplayMode defines how the presenter and AI animation are composed for a scene.
+type DisplayMode string
+
+const (
+	DisplayPresenterOnly    DisplayMode = "presenter_only"     // Full-screen presenter only (intro, direct address, punchlines)
+	DisplaySplitScreen      DisplayMode = "split_screen"       // Presenter + animation side-by-side or stacked
+	DisplayFullAnimation    DisplayMode = "full_animation"     // Full-screen AI animation over narration audio
+	DisplayPictureInPicture DisplayMode = "picture_in_picture" // Full-screen AI animation with presenter in corner PiP
+)
+
 // CharacterProfile is the persistent Character Bible entry (REQ-018).
 type CharacterProfile struct {
 	ID                    string   `json:"id"`
@@ -70,6 +80,7 @@ type Scene struct {
 	EndSec         float64        `json:"end_sec"`
 	TranscriptText string         `json:"transcript_text"`
 	VisualType     VisualType     `json:"visual_type"`
+	DisplayMode    DisplayMode    `json:"display_mode,omitempty"`
 	Description    string         `json:"description"`
 	Location       string         `json:"location"`
 	CharacterIDs   []string       `json:"character_ids"`
@@ -105,4 +116,24 @@ var validVisualTypes = map[VisualType]bool{
 // IsValidVisualType checks if vt is a supported scene visual type.
 func IsValidVisualType(vt VisualType) bool {
 	return validVisualTypes[vt]
+}
+
+var validDisplayModes = map[DisplayMode]bool{
+	DisplayPresenterOnly:    true,
+	DisplaySplitScreen:      true,
+	DisplayFullAnimation:    true,
+	DisplayPictureInPicture: true,
+}
+
+// IsValidDisplayMode checks if dm is a supported scene display mode.
+func IsValidDisplayMode(dm DisplayMode) bool {
+	return validDisplayModes[dm]
+}
+
+// NormalizeDisplayMode returns dm if valid, otherwise defaults to split_screen.
+func NormalizeDisplayMode(dm DisplayMode) DisplayMode {
+	if validDisplayModes[dm] {
+		return dm
+	}
+	return DisplaySplitScreen
 }

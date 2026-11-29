@@ -1,5 +1,7 @@
 package composition
 
+import "reel/internal/story"
+
 // AspectRatio defines target export aspect ratios (REQ-065).
 type AspectRatio string
 
@@ -27,6 +29,13 @@ const (
 	LayoutHorizontal5050 LayoutMode = "horizontal_50_50" // Left/right 50/50 split
 	LayoutHorizontal4060 LayoutMode = "horizontal_40_60" // 40% presenter, 60% animation
 )
+
+// SceneSegment defines the display mode for a time range in the final video.
+type SceneSegment struct {
+	StartSec    float64           `json:"start_sec"`
+	EndSec      float64           `json:"end_sec"`
+	DisplayMode story.DisplayMode `json:"display_mode"`
+}
 
 // ExportConfig controls final split-screen composition and encoding.
 type ExportConfig struct {

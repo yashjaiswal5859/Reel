@@ -1,6 +1,11 @@
 package composition
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+
+	"reel/internal/story"
+)
 
 // PanelRect describes a panel's dimensions and position in the final frame.
 type PanelRect struct {
@@ -97,6 +102,205 @@ func BuildSplitFilter(layout SplitLayout, presenterFirst bool, assFilename strin
 	}
 	return fmt.Sprintf("%s;%s;%s%s%s[vout]",
 		presFilter, animFilter, first, second, stackOp)
+}
+
+// NormalizeSegments cleans up scene timing gaps/overlaps and merges consecutive segments
+// with the same DisplayMode to keep the FFmpeg filtergraph minimal.
+func NormalizeSegments(segments []SceneSegment, totalDuration float64) []SceneSegment {
+	if len(segments) == 0 {
+		return nil
+	}
+	cleaned := make([]SceneSegment, 0, len(segments))
+	for _, s := range segments {
+		s.DisplayMode = story.NormalizeDisplayMode(s.DisplayMode)
+		if len(cleaned) == 0 {
+			s.StartSec = 0
+			if s.EndSec <= 0 {
+				s.EndSec = 1.0
+			}
+			cleaned = append(cleaned, s)
+			continue
+		}
+		prev := &cleaned[len(cleaned)-1]
+		s.StartSec = prev.EndSec
+		if s.EndSec <= s.StartSec {
+			s.EndSec = s.StartSec + 1.0
+		}
+		if prev.DisplayMode == s.DisplayMode {
+			prev.EndSec = s.EndSec
+		} else {
+			cleaned = append(cleaned, s)
+		}
+	}
+	if totalDuration > 0 && cleaned[len(cleaned)-1].EndSec < totalDuration {
+		cleaned[len(cleaned)-1].EndSec = totalDuration
+	}
+	return cleaned
+}
+
+// BuildDynamicFilter constructs an FFmpeg filter_complex that switches between
+// presenter_only, split_screen, full_animation, and picture_in_picture per scene segment.
+// Returns the filtergraph and whether stream [1:v] (animation) is referenced.
+func BuildDynamicFilter(layout SplitLayout, segments []SceneSegment, presenterFirst bool, fps int, totalDuration float64, assFilename string) (string, bool) {
+	segs := NormalizeSegments(segments, totalDuration)
+	if len(segs) == 0 {
+		return BuildSplitFilter(layout, presenterFirst, assFilename), true
+	}
+	if len(segs) == 1 && segs[0].DisplayMode == story.DisplaySplitScreen {
+		return BuildSplitFilter(layout, presenterFirst, assFilename), true
+	}
+
+	if fps <= 0 {
+		fps = 30
+	}
+
+	presCount, animCount := 0, 0
+	for _, s := range segs {
+		switch s.DisplayMode {
+		case story.DisplayPresenterOnly:
+			presCount++
+		case story.DisplayFullAnimation:
+			animCount++
+		default:
+			presCount++
+			animCount++
+		}
+	}
+
+	var parts []string
+	presInputs := make([]string, 0, presCount)
+	animInputs := make([]string, 0, animCount)
+
+	if presCount > 1 {
+		var sb strings.Builder
+		fmt.Fprintf(&sb, "[0:v]split=%d", presCount)
+		for i := 0; i < presCount; i++ {
+			lbl := fmt.Sprintf("[pin%d]", i)
+			presInputs = append(presInputs, lbl)
+			sb.WriteString(lbl)
+		}
+		parts = append(parts, sb.String())
+	} else if presCount == 1 {
+		presInputs = append(presInputs, "[0:v]")
+	}
+
+	if animCount > 1 {
+		var sb strings.Builder
+		fmt.Fprintf(&sb, "[1:v]split=%d", animCount)
+		for i := 0; i < animCount; i++ {
+			lbl := fmt.Sprintf("[ain%d]", i)
+			animInputs = append(animInputs, lbl)
+			sb.WriteString(lbl)
+		}
+		parts = append(parts, sb.String())
+	} else if animCount == 1 {
+		animInputs = append(animInputs, "[1:v]")
+	}
+
+	w, h := layout.TotalWidth, layout.TotalHeight
+	pipW, pipH := even(w*28/100), even(h*28/100)
+	if pipW < 160 {
+		pipW = 160
+	}
+	if pipH < 160 {
+		pipH = 160
+	}
+
+	stackOp := "vstack=inputs=2:shortest=1"
+	if layout.Horizontal {
+		stackOp = "hstack=inputs=2:shortest=1"
+	}
+
+	pIdx, aIdx := 0, 0
+	segLabels := make([]string, len(segs))
+
+	for i, s := range segs {
+		outLbl := fmt.Sprintf("[seg%d]", i)
+		if len(segs) == 1 {
+			if assFilename != "" {
+				outLbl = "[composed]"
+			} else {
+				outLbl = "[vout]"
+			}
+		}
+		segLabels[i] = outLbl
+
+		switch s.DisplayMode {
+		case story.DisplayPresenterOnly:
+			pIn := presInputs[pIdx]
+			pIdx++
+			parts = append(parts, fmt.Sprintf(
+				"%strim=start=%.3f:end=%.3f,setpts=PTS-STARTPTS,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,fps=%d,format=yuv420p,setsar=1%s",
+				pIn, s.StartSec, s.EndSec, w, h, w, h, fps, outLbl,
+			))
+
+		case story.DisplayFullAnimation:
+			aIn := animInputs[aIdx]
+			aIdx++
+			parts = append(parts, fmt.Sprintf(
+				"%strim=start=%.3f:end=%.3f,setpts=PTS-STARTPTS,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,fps=%d,format=yuv420p,setsar=1%s",
+				aIn, s.StartSec, s.EndSec, w, h, w, h, fps, outLbl,
+			))
+
+		case story.DisplayPictureInPicture:
+			aIn := animInputs[aIdx]
+			aIdx++
+			pIn := presInputs[pIdx]
+			pIdx++
+			bgLbl := fmt.Sprintf("[bg%d]", i)
+			pipLbl := fmt.Sprintf("[pip%d]", i)
+			parts = append(parts, fmt.Sprintf(
+				"%strim=start=%.3f:end=%.3f,setpts=PTS-STARTPTS,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1%s",
+				aIn, s.StartSec, s.EndSec, w, h, w, h, bgLbl,
+			))
+			parts = append(parts, fmt.Sprintf(
+				"%strim=start=%.3f:end=%.3f,setpts=PTS-STARTPTS,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1%s",
+				pIn, s.StartSec, s.EndSec, pipW, pipH, pipW, pipH, pipLbl,
+			))
+			parts = append(parts, fmt.Sprintf(
+				"%s%soverlay=W-w-32:H-h-160:shortest=1,fps=%d,format=yuv420p,setsar=1%s",
+				bgLbl, pipLbl, fps, outLbl,
+			))
+
+		default: // DisplaySplitScreen
+			pIn := presInputs[pIdx]
+			pIdx++
+			aIn := animInputs[aIdx]
+			aIdx++
+			pLbl := fmt.Sprintf("[sp_p%d]", i)
+			aLbl := fmt.Sprintf("[sp_a%d]", i)
+			parts = append(parts, fmt.Sprintf(
+				"%strim=start=%.3f:end=%.3f,setpts=PTS-STARTPTS,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1%s",
+				pIn, s.StartSec, s.EndSec, layout.Presenter.Width, layout.Presenter.Height, layout.Presenter.Width, layout.Presenter.Height, pLbl,
+			))
+			parts = append(parts, fmt.Sprintf(
+				"%strim=start=%.3f:end=%.3f,setpts=PTS-STARTPTS,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1%s",
+				aIn, s.StartSec, s.EndSec, layout.Animation.Width, layout.Animation.Height, layout.Animation.Width, layout.Animation.Height, aLbl,
+			))
+			first, second := aLbl, pLbl
+			if presenterFirst {
+				first, second = pLbl, aLbl
+			}
+			parts = append(parts, fmt.Sprintf(
+				"%s%s%s,fps=%d,format=yuv420p,setsar=1%s",
+				first, second, stackOp, fps, outLbl,
+			))
+		}
+	}
+
+	if len(segs) > 1 {
+		concatOut := "[vout]"
+		if assFilename != "" {
+			concatOut = "[composed]"
+		}
+		parts = append(parts, fmt.Sprintf("%sconcat=n=%d:v=1:a=0%s", strings.Join(segLabels, ""), len(segs), concatOut))
+	}
+
+	if assFilename != "" {
+		parts = append(parts, fmt.Sprintf("[composed]ass=%s[vout]", assFilename))
+	}
+
+	return strings.Join(parts, ";"), animCount > 0
 }
 
 func even(n int) int {

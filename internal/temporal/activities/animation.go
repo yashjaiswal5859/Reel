@@ -87,7 +87,8 @@ func (a *AnimationActivities) RenderAnimation(ctx context.Context, input Animati
 	sceneImgPaths := make(map[string]string, len(tl.Scenes))
 	for _, sc := range tl.Scenes {
 		if sc.ImageKey == "" {
-			return nil, fmt.Errorf("scene %s has no generated image_key", sc.SceneID)
+			// presenter_only scenes intentionally have no generated illustration; renderer will emit a timing placeholder.
+			continue
 		}
 		localImg := filepath.Join(tmpDir, sc.SceneID+filepath.Ext(sc.ImageKey))
 		if err := a.downloadToFile(ctx, sc.ImageKey, localImg); err != nil {
@@ -179,6 +180,9 @@ func (a *AnimationActivities) generateSceneVideoClips(ctx context.Context, tl *a
 			mu.Lock()
 			imgPath := sceneMediaPaths[scene.SceneID]
 			mu.Unlock()
+			if imgPath == "" || scene.ImageKey == "" {
+				return
+			}
 
 			srcURL, err := a.resolveSourceImageURL(ctx, scene.ImageKey, imgPath)
 			if err != nil {

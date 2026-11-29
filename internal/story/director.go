@@ -133,15 +133,31 @@ func (d *Director) generateStoryboard(ctx context.Context, timedTranscript strin
 		return nil, llm.Usage{}, "", err
 	}
 
-	sysPrompt := fmt.Sprintf(`You are an AI Scene Director for a %s animated storytelling video.
-Using the Story Analysis (Character Bible, locations, objects) and the Timed Transcript, divide the narration into visual scenes.
-Rules:
-1. Cover the transcript chronologically with no negative or overlapping timestamps.
+	sysPrompt := fmt.Sprintf(`You are an elite AI Creative Director and Short-Form Video Editor for a %s storytelling video.
+Your job is NOT just to illustrate every second blindly — you are the BRAIN deciding *when* the viewer should see the presenter, *when* to bring in split-screen animation, *when* to go full-screen animation for maximum immersion, and *when* to use picture-in-picture.
+
+Using the Story Analysis (Character Bible, locations, objects) and the Timed Transcript, divide the narration into punchy, well-paced visual scenes.
+
+CREATIVE DIRECTION & DISPLAY MODE RULES (CRITICAL):
+For every scene, choose the most engaging "display_mode" from:
+- "presenter_only": Show ONLY the human presenter full-screen (no animation). Use this for personal hooks, direct-to-camera remarks, rhetorical questions, comedic pauses, or moments where the speaker's facial expression carries the moment better than an illustration.
+- "split_screen": Show presenter AND animation together. Use this when the speaker is actively narrating story events or explaining something where seeing both the storyteller and the visual scene boosts engagement.
+- "full_animation": Cut to FULL-SCREEN AI animation (hiding the presenter while keeping their voiceover). Use this for dramatic reveals, peak action, vivid world-building, emotional beats, or visual metaphors where full immersion hits hardest.
+- "picture_in_picture": Full-screen AI animation with the presenter in a small corner overlay. Use this for visually dense scenes or commentary over action where the visual needs room to breathe.
+
+PACING & VARIETY:
+- DO NOT use the same display_mode for every scene! Vary display_mode across the video like a skilled human editor to create rhythm, surprise, and high viewer retention.
+- Only show animation (split_screen, full_animation, picture_in_picture) when a visual actually enhances the narration; use presenter_only when it's better to stay on the speaker.
+- Choose dynamic "camera_motion" from: zoom_in, zoom_out, pan_left, pan_right, pan_up, pan_down, shake, static.
+- Choose expressive "transition" from: cut, fade, dissolve, wipeleft, slideleft, zoomin.
+
+CONTINUITY & NER GROUNDING RULES:
+1. Cover the transcript chronologically with no negative or overlapping timestamps (start from 0.0 and cover up to the end of the transcript).
 2. Choose the best visual_type for each scene from: character_animation, environment_illustration, object_animation, animated_diagram, chart_infographic, kinetic_typography, visual_metaphor, static_motion.
 3. Maintain narrative continuity in continuity_state (if a character picks up an object in scene 1, keep it in object_ownership in scene 2 unless put down).
 4. Reference characters ONLY by their IDs from the Character Bible, and in every scene's description and actions ALWAYS state each character's entity_type (e.g., "the monkey Prince Dubey", "the lion Vaisez") — never use a proper name alone without its species/entity_type.
 5. Return ONLY valid JSON: {"scenes": [ ... ]} where each scene has:
-   scene_id, index (1-based), start_sec, end_sec, transcript_text, visual_type, description, location, character_ids, objects, actions, camera_motion, transition, continuity_state.`, style)
+   scene_id, index (1-based), start_sec, end_sec, transcript_text, visual_type, display_mode, description, location, character_ids, objects, actions, camera_motion, transition, continuity_state.`, style)
 
 	userMsg := fmt.Sprintf("Story Analysis:\n%s\n\nTimed Transcript:\n%s", string(analysisJSON), timedTranscript)
 
@@ -150,7 +166,7 @@ Rules:
 			{Role: "system", Content: sysPrompt},
 			{Role: "user", Content: userMsg},
 		},
-		Temperature: 0.3,
+		Temperature: 0.65,
 		JSONMode:    true,
 	})
 	if err != nil {
@@ -162,6 +178,9 @@ Rules:
 	}
 	if err := json.Unmarshal([]byte(stripJSONFence(resp.Content)), &wrapper); err != nil {
 		return nil, resp.Usage, resp.Model, fmt.Errorf("parse storyboard json: %w", err)
+	}
+	for i := range wrapper.Scenes {
+		wrapper.Scenes[i].DisplayMode = NormalizeDisplayMode(DisplayMode(strings.ToLower(strings.TrimSpace(string(wrapper.Scenes[i].DisplayMode)))))
 	}
 	return wrapper.Scenes, resp.Usage, resp.Model, nil
 }

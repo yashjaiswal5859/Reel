@@ -49,6 +49,13 @@ const VISUAL_TYPES = [
   'static_motion',
 ]
 
+const DISPLAY_MODES = [
+  { value: 'presenter_only', label: 'Presenter Only' },
+  { value: 'split_screen', label: 'Split Screen' },
+  { value: 'full_animation', label: 'Full Animation' },
+  { value: 'picture_in_picture', label: 'Picture-in-Picture' },
+]
+
 export default function App() {
   const [apiHealthy, setApiHealthy] = useState<boolean | null>(null)
   const [jobID, setJobID] = useState<string>('')
@@ -75,7 +82,7 @@ export default function App() {
   const [styles, setStyles] = useState<StylePreset[]>([])
   const [selectedStyle, setSelectedStyle] = useState('2d_cartoon')
   const [scenes, setScenes] = useState<SceneCard[]>([])
-  const [editingScene, setEditingScene] = useState<Record<string, { description: string; duration_sec: number; visual_type: string }>>({})
+  const [editingScene, setEditingScene] = useState<Record<string, { description: string; duration_sec: number; visual_type: string; display_mode: string }>>({})
   const [busyScene, setBusyScene] = useState<string | null>(null)
 
   // Transcript + Subtitles + Cost
@@ -108,12 +115,13 @@ export default function App() {
       const sb = await api.getScenes(id)
       setScenes(sb.scenes)
       setSelectedStyle(sb.style)
-      const draft: Record<string, { description: string; duration_sec: number; visual_type: string }> = {}
+      const draft: Record<string, { description: string; duration_sec: number; visual_type: string; display_mode: string }> = {}
       for (const sc of sb.scenes) {
         draft[sc.scene_id] = {
           description: sc.description,
           duration_sec: Number(sc.duration_sec.toFixed(2)),
           visual_type: sc.visual_type,
+          display_mode: sc.display_mode || 'split_screen',
         }
       }
       setEditingScene(draft)
@@ -553,6 +561,7 @@ export default function App() {
                       description: sc.description,
                       duration_sec: sc.duration_sec,
                       visual_type: sc.visual_type,
+                      display_mode: sc.display_mode || 'split_screen',
                     }
                     const isBusy = busyScene === sc.scene_id
                     return (
@@ -560,6 +569,8 @@ export default function App() {
                         <div className="scene-preview">
                           {sc.preview_url ? (
                             <img src={`${sc.preview_url}?v=${sc.regen_count ?? 0}`} alt={sc.description} />
+                          ) : edit.display_mode === 'presenter_only' ? (
+                            <span className="muted">Presenter Only (no animation)</span>
                           ) : (
                             <span className="muted">Pending illustration...</span>
                           )}
@@ -612,6 +623,21 @@ export default function App() {
                                 }))
                               }
                             />
+                            <select
+                              className="select"
+                              style={{ flex: 1 }}
+                              value={edit.display_mode}
+                              onChange={(e) =>
+                                setEditingScene((prev) => ({
+                                  ...prev,
+                                  [sc.scene_id]: { ...edit, display_mode: e.target.value },
+                                }))
+                              }
+                            >
+                              {DISPLAY_MODES.map((dm) => (
+                                <option key={dm.value} value={dm.value}>{dm.label}</option>
+                              ))}
+                            </select>
                           </div>
 
                           <div className="row">

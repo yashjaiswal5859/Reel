@@ -27,6 +27,7 @@ export interface SceneCard {
   duration_sec: number
   transcript_text: string
   visual_type: string
+  display_mode?: 'presenter_only' | 'split_screen' | 'full_animation' | 'picture_in_picture'
   description: string
   location: string
   character_ids: string[]

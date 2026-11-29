@@ -47,16 +47,25 @@ func (r *FFmpegRenderer) RenderTimeline(ctx context.Context, tl *Timeline, scene
 
 	clipPaths := make([]string, 0, len(tl.Scenes))
 	for i, sc := range tl.Scenes {
-		imgPath, ok := sceneImagePaths[sc.SceneID]
-		if !ok || imgPath == "" {
-			return fmt.Errorf("missing image path for scene %s", sc.SceneID)
-		}
-
+		imgPath := sceneImagePaths[sc.SceneID]
 		clipPath := filepath.Join(tmpDir, fmt.Sprintf("scene_%03d.mp4", i))
 		durStr := fmt.Sprintf("%.3f", sc.DurationSec)
 		ext := strings.ToLower(filepath.Ext(imgPath))
 
-		if ext == ".mp4" || ext == ".mov" || ext == ".webm" {
+		if imgPath == "" {
+			// Placeholder timing clip for presenter_only scenes so animation.mp4 stays synchronized.
+			if err := r.runFFmpeg(ctx,
+				"-y",
+				"-f", "lavfi",
+				"-i", fmt.Sprintf("color=c=black:s=%dx%d:r=%d:d=%s", tl.Width, tl.Height, tl.FPS, durStr),
+				"-c:v", "libx264",
+				"-preset", "ultrafast",
+				"-pix_fmt", "yuv420p",
+				clipPath,
+			); err != nil {
+				return fmt.Errorf("render placeholder scene %s: %w", sc.SceneID, err)
+			}
+		} else if ext == ".mp4" || ext == ".mov" || ext == ".webm" {
 			// Normalize pre-generated AI video clip to target dimensions, FPS, and exact scene duration.
 			vidFilter := fmt.Sprintf(
 				"scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,eq=contrast=1.03:saturation=1.06,format=yuv420p",

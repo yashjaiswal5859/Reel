@@ -2,6 +2,7 @@ package activities
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -26,6 +27,7 @@ type ComposeInput struct {
 	InputKey          string                   `json:"input_key"`
 	AnimationVideoKey string                   `json:"animation_video_key"`
 	SubtitlesASSKey   string                   `json:"subtitles_ass_key"`
+	StoryboardKey     string                   `json:"storyboard_key,omitempty"`
 	ExpectedDuration  float64                  `json:"expected_duration_sec"`
 	ExportConfig      composition.ExportConfig `json:"export_config"`
 }
@@ -66,6 +68,26 @@ func (a *ComposeActivities) ComposeFinalVideo(ctx context.Context, input Compose
 		}
 	}
 
+	var segments []composition.SceneSegment
+	if input.StoryboardKey != "" {
+		if rc, err := a.Storage.Get(ctx, input.StoryboardKey); err == nil {
+			raw, readErr := io.ReadAll(io.LimitReader(rc, 10*1024*1024))
+			rc.Close()
+			if readErr == nil {
+				var sbDoc StoredStoryboard
+				if json.Unmarshal(raw, &sbDoc) == nil && sbDoc.Storyboard != nil {
+					for _, sc := range sbDoc.Storyboard.Scenes {
+						segments = append(segments, composition.SceneSegment{
+							StartSec:    sc.StartSec,
+							EndSec:      sc.EndSec,
+							DisplayMode: sc.DisplayMode,
+						})
+					}
+				}
+			}
+		}
+	}
+
 	localOut := filepath.Join(tmpDir, "final.mp4")
 	if err := a.Compositor.Compose(ctx, composition.ComposeRequest{
 		PresenterVideoPath: localPres,
@@ -73,6 +95,8 @@ func (a *ComposeActivities) ComposeFinalVideo(ctx context.Context, input Compose
 		SubtitlesASSPath:   localASS,
 		OutputPath:         localOut,
 		Config:             input.ExportConfig,
+		Segments:           segments,
+		ExpectedDuration:   input.ExpectedDuration,
 	}); err != nil {
 		return nil, err
 	}

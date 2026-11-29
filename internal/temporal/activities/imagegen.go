@@ -172,6 +172,9 @@ func (a *ImageActivities) GenerateSceneImages(ctx context.Context, input ImageGe
 	var errOnce sync.Once
 
 	for i := range scenes {
+		if scenes[i].DisplayMode == story.DisplayPresenterOnly {
+			continue
+		}
 		if scenes[i].ImageKey != "" {
 			keys[i] = scenes[i].ImageKey
 			continue

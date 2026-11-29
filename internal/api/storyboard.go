@@ -32,12 +32,13 @@ type SceneCard struct {
 
 // ScenePatch is a declarative JSON patch for agent-native or UI scene editing.
 type ScenePatch struct {
-	Description  *string           `json:"description,omitempty"`
-	StartSec     *float64          `json:"start_sec,omitempty"`
-	EndSec       *float64          `json:"end_sec,omitempty"`
-	DurationSec  *float64          `json:"duration_sec,omitempty"`
-	VisualType   *story.VisualType `json:"visual_type,omitempty"`
-	Location     *string           `json:"location,omitempty"`
+	Description  *string            `json:"description,omitempty"`
+	StartSec     *float64           `json:"start_sec,omitempty"`
+	EndSec       *float64           `json:"end_sec,omitempty"`
+	DurationSec  *float64           `json:"duration_sec,omitempty"`
+	VisualType   *story.VisualType  `json:"visual_type,omitempty"`
+	DisplayMode  *story.DisplayMode `json:"display_mode,omitempty"`
+	Location     *string            `json:"location,omitempty"`
 	Actions      *[]string         `json:"actions,omitempty"`
 	Objects      *[]string         `json:"objects,omitempty"`
 	CharacterIDs *[]string         `json:"character_ids,omitempty"`
@@ -148,6 +149,13 @@ func (h *storyboardHandler) patchScene(c *gin.Context) {
 			return
 		}
 		sc.VisualType = *patch.VisualType
+	}
+	if patch.DisplayMode != nil {
+		if !story.IsValidDisplayMode(*patch.DisplayMode) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("unsupported display_mode %q", *patch.DisplayMode)})
+			return
+		}
+		sc.DisplayMode = *patch.DisplayMode
 	}
 	if patch.Location != nil {
 		sc.Location = strings.TrimSpace(*patch.Location)

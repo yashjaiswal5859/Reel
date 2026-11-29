@@ -196,6 +196,7 @@ func VideoProcessingWorkflow(ctx workflow.Context, input VideoJobInput) (*media.
 		InputKey:          input.InputKey,
 		AnimationVideoKey: animOut.AnimationVideoKey,
 		SubtitlesASSKey:   subOut.SubtitlesASSKey,
+		StoryboardKey:     storyOut.StoryboardKey,
 		ExpectedDuration:  meta.DurationSec,
 		ExportConfig:      exportCfg,
 	}).Get(ctx, &compOut); err != nil {

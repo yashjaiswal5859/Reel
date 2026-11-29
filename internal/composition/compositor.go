@@ -20,6 +20,8 @@ type ComposeRequest struct {
 	SubtitlesASSPath   string
 	OutputPath         string
 	Config             ExportConfig
+	Segments           []SceneSegment
+	ExpectedDuration   float64
 }
 
 // FFmpegCompositor executes FFmpeg split-screen composition with bounded stderr.
@@ -59,8 +61,6 @@ func (c *FFmpegCompositor) Compose(ctx context.Context, req ComposeRequest) erro
 		workDir = filepath.Dir(req.SubtitlesASSPath)
 	}
 
-	filterComplex := BuildSplitFilter(layout, req.Config.PresenterFirst, assBase)
-
 	fps := req.Config.FPS
 	if fps <= 0 {
 		fps = 30
@@ -70,12 +70,17 @@ func (c *FFmpegCompositor) Compose(ctx context.Context, req ComposeRequest) erro
 		crf = 18
 	}
 
+	filterComplex, usesAnim := BuildDynamicFilter(layout, req.Segments, req.Config.PresenterFirst, fps, req.ExpectedDuration, assBase)
+
 	// Stream 0 = presenter (source of truth for audio & duration), Stream 1 = animation (stream_loop -1 + shortest).
 	args := []string{
 		"-y",
 		"-i", absPres,
-		"-stream_loop", "-1",
-		"-i", absAnim,
+	}
+	if usesAnim {
+		args = append(args, "-stream_loop", "-1", "-i", absAnim)
+	}
+	args = append(args,
 		"-filter_complex", filterComplex,
 		"-map", "[vout]",
 		"-map", "0:a?",
@@ -89,7 +94,7 @@ func (c *FFmpegCompositor) Compose(ctx context.Context, req ComposeRequest) erro
 		"-shortest",
 		"-movflags", "+faststart",
 		absOut,
-	}
+	)
 
 	cmd := exec.CommandContext(ctx, c.ffmpegPath, args...)
 	cmd.Dir = workDir
