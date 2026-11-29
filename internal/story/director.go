@@ -40,6 +40,79 @@ func (d *Director) AnalyzeStory(ctx context.Context, transcript *asr.TranscribeR
 	return d.analyzeStory(ctx, formatTimedTranscript(transcript))
 }
 
+// CutawayBeat represents a single sub-scene beat inside a user-selected cutaway range.
+type CutawayBeat struct {
+	Index          int     `json:"index"`
+	StartSec       float64 `json:"start_sec"`
+	EndSec         float64 `json:"end_sec"`
+	Narration      string  `json:"narration"`
+	UserPrompt     string  `json:"user_prompt,omitempty"`
+	Description    string  `json:"description"`
+	CameraMotion   string  `json:"camera_motion"`
+	Transition     string  `json:"transition"`
+	CharacterIDs   []string `json:"character_ids,omitempty"`
+}
+
+// DescribeCutawayBeats asks the LLM to generate distinct, progressive visual descriptions,
+// camera motions, and transitions for each beat/subtitle inside manual cutaway ranges.
+func (d *Director) DescribeCutawayBeats(ctx context.Context, analysis *StoryAnalysis, style VisualStyle, beats []CutawayBeat) ([]CutawayBeat, error) {
+	if len(beats) == 0 {
+		return beats, nil
+	}
+	analysisJSON, _ := json.Marshal(analysis)
+	beatsJSON, _ := json.Marshal(beats)
+
+	sysPrompt := fmt.Sprintf(`You are an AI Visual Storyboard Director for a %s animated video.
+The user has selected timeline cutaway beats. For EACH beat, create a **unique, distinct visual illustration description** that matches that beat's narration (and honors user_prompt if provided) so every beat looks like a fresh animated shot!
+Rules:
+1. Keep every beat's exact index, start_sec, end_sec.
+2. Make each beat visually DIFFERENT from the previous beat (different framing, action, pose, or angle).
+3. Strictly respect each character's entity_type from the Character Bible (e.g., if Prince Dubey is a "monkey", always write "the monkey Prince Dubey").
+4. Pick varied camera_motion (zoom_in, zoom_out, pan_left, pan_right, shake) and transition (fade, slideleft, wipeleft, zoomin).
+Return ONLY valid JSON: {"beats": [{"index": 1, "description": "...", "camera_motion": "...", "transition": "...", "character_ids": ["char_1"]}]}`, style)
+
+	userMsg := fmt.Sprintf("Story Analysis & Character Bible:\n%s\n\nCutaway Beats:\n%s", string(analysisJSON), string(beatsJSON))
+	resp, err := d.llm.Generate(ctx, llm.GenerateRequest{
+		Messages: []llm.Message{
+			{Role: "system", Content: sysPrompt},
+			{Role: "user", Content: userMsg},
+		},
+		Temperature: 0.75,
+		JSONMode:    true,
+	})
+	if err != nil {
+		return beats, err
+	}
+
+	var out struct {
+		Beats []CutawayBeat `json:"beats"`
+	}
+	if err := json.Unmarshal([]byte(stripJSONFence(resp.Content)), &out); err != nil {
+		return beats, err
+	}
+	byIdx := make(map[int]CutawayBeat, len(out.Beats))
+	for _, b := range out.Beats {
+		byIdx[b.Index] = b
+	}
+	for i := range beats {
+		if updated, ok := byIdx[beats[i].Index]; ok {
+			if strings.TrimSpace(updated.Description) != "" {
+				beats[i].Description = strings.TrimSpace(updated.Description)
+			}
+			if strings.TrimSpace(updated.CameraMotion) != "" {
+				beats[i].CameraMotion = strings.TrimSpace(updated.CameraMotion)
+			}
+			if strings.TrimSpace(updated.Transition) != "" {
+				beats[i].Transition = strings.TrimSpace(updated.Transition)
+			}
+			if len(updated.CharacterIDs) > 0 {
+				beats[i].CharacterIDs = updated.CharacterIDs
+			}
+		}
+	}
+	return beats, nil
+}
+
 // Direct runs full-story analysis followed by continuity-aware storyboard generation.
 func (d *Director) Direct(ctx context.Context, transcript *asr.TranscribeResponse, style VisualStyle) (*DirectResult, error) {
 	if transcript == nil || len(transcript.Segments) == 0 {
@@ -197,7 +270,8 @@ MOTION & TRANSITIONS:
 
 CONTINUITY & STRICT NER GROUNDING RULES:
 1. Cover the ENTIRE transcript chronologically with no gaps or overlaps (start at 0.0, end at the transcript end).
-2. Choose "visual_type" from: character_animation, environment_illustration, object_animation, animated_diagram, chart_infographic, kinetic_typography, visual_metaphor, static_motion.
+2. DYNAMIC MULTI-SCREEN PACING: Never stretch a single animated image across multiple sentences or long spans! Whenever an animated cutaway ('split_screen', 'full_animation', 'picture_in_picture') spans more than ~3.5 seconds or multiple subtitle lines, split it into **separate sequential scenes (1 scene per 2-4s beat / subtitle line)** with distinct compositions, angles, and camera motions so the visuals constantly evolve with the story.
+3. Choose "visual_type" from: character_animation, environment_illustration, object_animation, animated_diagram, chart_infographic, kinetic_typography, visual_metaphor, static_motion.
 3. Maintain narrative continuity in continuity_state (object_ownership, character_positions, completed_actions).
 4. Reference characters ONLY by their IDs from the Character Bible. In every scene's description and actions ALWAYS state each character's entity_type (e.g., "the monkey Prince Dubey", "the lion Vaisez") — NEVER use a proper name alone without its species/entity_type.
 5. Return ONLY valid JSON: {"scenes": [ ... ]} where each scene has:

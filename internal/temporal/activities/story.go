@@ -195,6 +195,15 @@ func (a *StoryActivities) BuildManualStoryboard(ctx context.Context, input Manua
 	}
 
 	var scenes []story.Scene
+	var beats []story.CutawayBeat
+	type beatLink struct {
+		sceneIdx int
+		beatIdx  int
+	}
+	var links []beatLink
+	camCycle := []string{"zoom_in", "pan_right", "zoom_out", "pan_left"}
+	transCycle := []string{"fade", "slideleft", "wipeleft", "zoomin"}
+
 	cursor := 0.0
 	idx := 1
 
@@ -218,6 +227,13 @@ func (a *StoryActivities) BuildManualStoryboard(ctx context.Context, input Manua
 		idx++
 	}
 
+	var defaultCharIDs []string
+	for _, ch := range bible {
+		if ch.ID != "" {
+			defaultCharIDs = append(defaultCharIDs, ch.ID)
+		}
+	}
+
 	for _, s := range sels {
 		if s.StartSec < cursor {
 			s.StartSec = cursor
@@ -228,38 +244,76 @@ func (a *StoryActivities) BuildManualStoryboard(ctx context.Context, input Manua
 		if s.StartSec > cursor {
 			addPresenterGap(cursor, s.StartSec)
 		}
-		narration := transcriptSlice(tdoc.Transcript, s.StartSec, s.EndSec)
-		desc := strings.TrimSpace(s.Prompt)
-		if desc == "" {
-			if narration != "" {
-				desc = narration
-			} else {
-				desc = "Expressive animated cutaway matching the story mood"
+
+		// Split each cutaway range into multiple animated sub-beats (1 per subtitle segment or ~3.5s chunk)
+		// so every screen/subtitle gets its own distinct animated visual.
+		subRanges := splitRangeByTranscript(tdoc.Transcript, s.StartSec, s.EndSec)
+		for _, sub := range subRanges {
+			narration := transcriptSlice(tdoc.Transcript, sub.start, sub.end)
+			desc := strings.TrimSpace(s.Prompt)
+			if desc == "" {
+				if narration != "" {
+					desc = narration
+				} else {
+					desc = "Expressive animated cutaway matching the story mood"
+				}
 			}
+			cam := camCycle[(idx-1)%len(camCycle)]
+			tr := transCycle[(idx-1)%len(transCycle)]
+
+			sceneIdx := len(scenes)
+			beatIdx := len(beats)
+			beats = append(beats, story.CutawayBeat{
+				Index:        idx,
+				StartSec:     sub.start,
+				EndSec:       sub.end,
+				Narration:    narration,
+				UserPrompt:   strings.TrimSpace(s.Prompt),
+				Description:  desc,
+				CameraMotion: cam,
+				Transition:   tr,
+				CharacterIDs: defaultCharIDs,
+			})
+			links = append(links, beatLink{sceneIdx: sceneIdx, beatIdx: beatIdx})
+
+			scenes = append(scenes, story.Scene{
+				SceneID:        fmt.Sprintf("sc_%d", idx),
+				Index:          idx,
+				StartSec:       sub.start,
+				EndSec:         sub.end,
+				TranscriptText: narration,
+				VisualType:     story.VisualCharacterAnimation,
+				DisplayMode:    s.DisplayMode,
+				Description:    desc,
+				Prompt:         strings.TrimSpace(s.Prompt),
+				Location:       "story scene",
+				CharacterIDs:   defaultCharIDs,
+				CameraMotion:   cam,
+				Transition:     tr,
+			})
+			idx++
 		}
-		var charIDs []string
-		for _, ch := range bible {
-			if ch.ID != "" {
-				charIDs = append(charIDs, ch.ID)
-			}
-		}
-		scenes = append(scenes, story.Scene{
-			SceneID:        fmt.Sprintf("sc_%d", idx),
-			Index:          idx,
-			StartSec:       s.StartSec,
-			EndSec:         s.EndSec,
-			TranscriptText: narration,
-			VisualType:     story.VisualCharacterAnimation,
-			DisplayMode:    s.DisplayMode,
-			Description:    desc,
-			Prompt:         strings.TrimSpace(s.Prompt),
-			Location:       "story scene",
-			CharacterIDs:   charIDs,
-			CameraMotion:   "zoom_in",
-			Transition:     "fade",
-		})
-		idx++
 		cursor = s.EndSec
+	}
+
+	if a.LLM != nil && len(beats) > 0 {
+		if dir, err := story.NewDirector(a.LLM); err == nil {
+			if enriched, dErr := dir.DescribeCutawayBeats(ctx, &analysis, style, beats); dErr == nil {
+				for _, lk := range links {
+					b := enriched[lk.beatIdx]
+					scenes[lk.sceneIdx].Description = b.Description
+					scenes[lk.sceneIdx].CameraMotion = b.CameraMotion
+					scenes[lk.sceneIdx].Transition = b.Transition
+					if len(b.CharacterIDs) > 0 {
+						scenes[lk.sceneIdx].CharacterIDs = b.CharacterIDs
+					}
+					// Clear raw user prompt override on multi-beat splits so each beat uses its unique description
+					if len(links) > 1 {
+						scenes[lk.sceneIdx].Prompt = ""
+					}
+				}
+			}
+		}
 	}
 
 	if cursor < dur {
@@ -375,4 +429,51 @@ func transcriptSlice(t *asr.TranscribeResponse, start, end float64) string {
 		}
 	}
 	return strings.Join(parts, " ")
+}
+
+type timeRange struct {
+	start float64
+	end   float64
+}
+
+// splitRangeByTranscript splits a cutaway [start, end] along overlapping subtitle segments
+// (or ~3.5s chunks if a segment is long) so each beat gets a distinct animated visual.
+func splitRangeByTranscript(t *asr.TranscribeResponse, start, end float64) []timeRange {
+	if end-start <= 3.5 {
+		return []timeRange{{start: start, end: end}}
+	}
+	var out []timeRange
+	cur := start
+	if t != nil {
+		for _, seg := range t.Segments {
+			if seg.End <= cur+0.2 || seg.Start >= end-0.2 {
+				continue
+			}
+			sEnd := seg.End
+			if sEnd > end {
+				sEnd = end
+			}
+			if sEnd-cur >= 1.5 {
+				out = append(out, timeRange{start: cur, end: sEnd})
+				cur = sEnd
+			}
+		}
+	}
+	if end-cur >= 1.2 {
+		out = append(out, timeRange{start: cur, end: end})
+	} else if len(out) > 0 {
+		out[len(out)-1].end = end
+	}
+	if len(out) == 0 {
+		// Fallback: split into ~3.5s beats when transcript has no intermediate boundaries
+		for cur < end {
+			next := cur + 3.5
+			if end-next < 1.5 {
+				next = end
+			}
+			out = append(out, timeRange{start: cur, end: next})
+			cur = next
+		}
+	}
+	return out
 }
