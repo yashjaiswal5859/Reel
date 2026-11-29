@@ -613,6 +613,7 @@ export default function App() {
                 localVideoUrl={localVideoUrl}
                 durationSec={jobStatus?.metadata?.duration_sec || transcriptDoc?.transcript.duration || 0}
                 transcript={transcriptDoc}
+                onTranscriptChange={setTranscriptDoc}
                 scenes={scenes}
                 onConfirmed={() => {
                   api.getStages(jobID).then(setStages).catch(() => {})

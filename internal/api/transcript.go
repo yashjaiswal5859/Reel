@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"reel/internal/ai/asr"
 	"reel/internal/storage"
+	"reel/internal/subtitles"
 	"reel/internal/temporal/activities"
 )
 
@@ -84,6 +85,27 @@ func (h *transcriptHandler) update(c *gin.Context) {
 	if err := h.storage.Put(c.Request.Context(), key, bytes.NewReader(payload), int64(len(payload)), "application/json"); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save transcript"})
 		return
+	}
+
+	// Keep subtitles.json and subtitles.ass in sync with edited transcript text/timings.
+	subKey := fmt.Sprintf("jobs/%s/subtitles.json", jobID)
+	style := subtitles.DefaultStyle()
+	if rc, err := h.storage.Get(c.Request.Context(), subKey); err == nil {
+		var oldTrack subtitles.Track
+		if json.NewDecoder(rc).Decode(&oldTrack) == nil && oldTrack.Style.Template != "" {
+			style = oldTrack.Style
+		}
+		rc.Close()
+	}
+	if track, err := subtitles.GenerateTrack(&edited, style); err == nil {
+		if jsonBytes, err := json.Marshal(track); err == nil {
+			_ = h.storage.Put(c.Request.Context(), subKey, bytes.NewReader(jsonBytes), int64(len(jsonBytes)), "application/json")
+		}
+		var assBuf bytes.Buffer
+		if err := subtitles.RenderASS(&assBuf, track, nil); err == nil {
+			assKey := fmt.Sprintf("jobs/%s/subtitles.ass", jobID)
+			_ = h.storage.Put(c.Request.Context(), assKey, bytes.NewReader(assBuf.Bytes()), int64(assBuf.Len()), "text/plain")
+		}
 	}
 
 	c.JSON(http.StatusOK, doc)

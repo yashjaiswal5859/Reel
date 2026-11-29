@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Check,
   Film,
   Loader2,
   Pause,
@@ -24,6 +25,7 @@ interface TimelineEditorProps {
   localVideoUrl?: string
   durationSec: number
   transcript: StoredTranscript | null
+  onTranscriptChange?: (updated: StoredTranscript) => void
   scenes: SceneCard[]
   onConfirmed: () => void
   onRefineScene: (sceneID: string, refinePrompt: string) => Promise<void>
@@ -46,6 +48,7 @@ export function TimelineEditor({
   localVideoUrl,
   durationSec,
   transcript,
+  onTranscriptChange,
   scenes,
   onConfirmed,
   onRefineScene,
@@ -63,7 +66,22 @@ export function TimelineEditor({
   const [filmstrip, setFilmstrip] = useState<string[]>([])
   const [previewMode, setPreviewMode] = useState<'raw' | 'final'>('raw')
 
-  // Manual cutaway selections (starts empty!) + Undo/Redo history
+  // Playhead drag state
+  const [draggingPlayhead, setDraggingPlayhead] = useState(false)
+
+  // Subtitle editing & sliding state
+  const [selectedSubIdx, setSelectedSubIdx] = useState<number | null>(null)
+  const [savingSub, setSavingSub] = useState(false)
+  const [subDragState, setSubDragState] = useState<{
+    idx: number
+    kind: 'move' | 'trim-left' | 'trim-right'
+    startX: number
+    origStart: number
+    origEnd: number
+  } | null>(null)
+
+  // 2-click AI range selection + Manual cutaway selections (starts empty!) + Undo/Redo
+  const [pendingStart, setPendingStart] = useState<number | null>(null)
   const [selections, setSelections] = useState<ManualTimelineSelection[]>([])
   const [undoStack, setUndoStack] = useState<ManualTimelineSelection[][]>([])
   const [redoStack, setRedoStack] = useState<ManualTimelineSelection[][]>([])
@@ -75,7 +93,7 @@ export function TimelineEditor({
   const [selectedSceneID, setSelectedSceneID] = useState<string | null>(null)
   const [refineText, setRefineText] = useState('')
 
-  // Drag / Trim state
+  // Cutaway Drag / Trim state
   const [dragState, setDragState] = useState<{
     idx: number
     kind: 'move' | 'trim-left' | 'trim-right'
@@ -170,6 +188,64 @@ export function TimelineEditor({
     }
   }
 
+  const timeFromClientX = (clientX: number) => {
+    if (!timelineRef.current) return 0
+    const rect = timelineRef.current.getBoundingClientRect()
+    const pct = Math.max(0, Math.min(1, (clientX - rect.left) / (rect.width || 1)))
+    return Number((pct * effectiveDur).toFixed(2))
+  }
+
+  // Drag-and-drop playhead scrubbing
+  useEffect(() => {
+    if (!draggingPlayhead) return
+    const onMove = (e: MouseEvent) => {
+      seekTo(timeFromClientX(e.clientX))
+    }
+    const onUp = () => setDraggingPlayhead(false)
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+    return () => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+    }
+  }, [draggingPlayhead, effectiveDur])
+
+  // Slide / trim subtitle segments on Track 2
+  useEffect(() => {
+    if (!subDragState || !transcript || !onTranscriptChange) return
+    const onMove = (e: MouseEvent) => {
+      if (!timelineRef.current) return
+      const width = timelineRef.current.clientWidth || 1
+      const deltaSec = ((e.clientX - subDragState.startX) / width) * effectiveDur
+      const dur = subDragState.origEnd - subDragState.origStart
+
+      const nextSegs = transcript.transcript.segments.map((seg, i) => {
+        if (i !== subDragState.idx) return seg
+        if (subDragState.kind === 'move') {
+          const ns = Math.max(0, Math.min(effectiveDur - dur, subDragState.origStart + deltaSec))
+          return { ...seg, start: Number(ns.toFixed(2)), end: Number((ns + dur).toFixed(2)) }
+        }
+        if (subDragState.kind === 'trim-left') {
+          const ns = Math.max(0, Math.min(seg.end - 0.25, subDragState.origStart + deltaSec))
+          return { ...seg, start: Number(ns.toFixed(2)) }
+        }
+        const ne = Math.min(effectiveDur, Math.max(seg.start + 0.25, subDragState.origEnd + deltaSec))
+        return { ...seg, end: Number(ne.toFixed(2)) }
+      })
+      onTranscriptChange({
+        ...transcript,
+        transcript: { ...transcript.transcript, segments: nextSegs },
+      })
+    }
+    const onUp = () => setSubDragState(null)
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+    return () => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+    }
+  }, [subDragState, transcript, onTranscriptChange, effectiveDur])
+
   const togglePlay = () => {
     const v = videoRef.current
     if (!v) return
@@ -203,8 +279,8 @@ export function TimelineEditor({
   }
 
   const addSelectionAt = (start: number, end: number, defaultPrompt = '') => {
-    const s = Number(Math.max(0, start).toFixed(2))
-    const e = Number(Math.min(effectiveDur, Math.max(s + 0.5, end)).toFixed(2))
+    const s = Number(Math.max(0, Math.min(start, end)).toFixed(2))
+    const e = Number(Math.min(effectiveDur, Math.max(s + 0.5, Math.max(start, end))).toFixed(2))
     const nextItem: ManualTimelineSelection = {
       id: `sel-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       start_sec: s,
@@ -215,6 +291,23 @@ export function TimelineEditor({
     const updated = [...selections, nextItem].sort((a, b) => a.start_sec - b.start_sec)
     commitSelections(updated)
     setSelectedSelIdx(updated.findIndex((x) => x.id === nextItem.id))
+  }
+
+  // 2-click handler on Track 3 empty space: 1st click sets start, 2nd click sets end & opens prompt box
+  const handleTrack3Click = (e: React.MouseEvent<HTMLDivElement>) => {
+    const t = timeFromClientX(e.clientX)
+    seekTo(t)
+    if (!isSelecting) return
+
+    if (pendingStart === null) {
+      setPendingStart(t)
+      setSelectedSelIdx(null)
+    } else {
+      const s = Math.min(pendingStart, t)
+      const end = Math.max(pendingStart, t)
+      addSelectionAt(s, end < s + 0.5 ? s + 2.0 : end, '')
+      setPendingStart(null)
+    }
   }
 
   const splitSelectedAtPlayhead = () => {
@@ -241,7 +334,7 @@ export function TimelineEditor({
     setSelectedSelIdx(null)
   }
 
-  // Handle mouse drag for move & trim
+  // Handle mouse drag for cutaway move & trim
   useEffect(() => {
     if (!dragState) return
     const onMove = (e: MouseEvent) => {
@@ -276,10 +369,21 @@ export function TimelineEditor({
   }, [dragState, effectiveDur])
 
   const handleTimelineClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!timelineRef.current) return
-    const rect = timelineRef.current.getBoundingClientRect()
-    const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
-    seekTo(pct * effectiveDur)
+    seekTo(timeFromClientX(e.clientX))
+  }
+
+  const handleSaveSubtitles = async () => {
+    if (!transcript || !jobID) return
+    setSavingSub(true)
+    setLocalError('')
+    try {
+      const updated = await api.updateTranscript(jobID, transcript.transcript)
+      onTranscriptChange?.(updated)
+    } catch (e) {
+      setLocalError((e as Error).message)
+    } finally {
+      setSavingSub(false)
+    }
   }
 
   const handleConfirmTimeline = async () => {
@@ -308,6 +412,7 @@ export function TimelineEditor({
   const isAwaitingConfirm = stage === 'awaiting_timeline'
   const activeScene = scenes.find((s) => s.scene_id === selectedSceneID) || null
   const playheadPct = (currentTime / effectiveDur) * 100
+  const selectedSub = selectedSubIdx !== null && transcript?.transcript.segments[selectedSubIdx] ? transcript.transcript.segments[selectedSubIdx] : null
 
   const ticks = useMemo(() => {
     const step = effectiveDur <= 15 ? 2 : effectiveDur <= 60 ? 5 : 10
@@ -429,10 +534,10 @@ export function TimelineEditor({
                 )}
               </div>
 
-              {/* Track 2: Subtitles */}
+              {/* Track 2: Subtitles (Slide, Trim, Click to Edit) */}
               <div className="nle-track-label">
-                <span>Track 2 · Subtitles</span>
-                <span>{hasSubtitles ? `${transcript?.transcript.segments.length} segments (click to seek)` : 'Generating...'}</span>
+                <span>Track 2 · Subtitles (slide or click to edit text)</span>
+                <span>{hasSubtitles ? `${transcript?.transcript.segments.length} segments` : 'Generating...'}</span>
               </div>
               <div className="nle-track" onClick={handleTimelineClick}>
                 {!hasSubtitles ? (
@@ -447,33 +552,86 @@ export function TimelineEditor({
                     return (
                       <div
                         key={i}
-                        className="nle-clip"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          seekTo(seg.start)
-                        }}
+                        className={`nle-clip ${selectedSubIdx === i ? 'selected' : ''}`}
                         title={`${seg.start.toFixed(1)}s–${seg.end.toFixed(1)}s: ${seg.text}`}
                         style={{
                           left: `${left}%`,
                           width: `${width}%`,
                           background: '#1e293b',
                           border: '1px solid #475569',
-                          cursor: 'pointer',
+                        }}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setSelectedSubIdx(i)
+                          setSelectedSelIdx(null)
+                          seekTo(seg.start)
+                        }}
+                        onMouseDown={(e) => {
+                          e.stopPropagation()
+                          setSelectedSubIdx(i)
+                          setSubDragState({
+                            idx: i,
+                            kind: 'move',
+                            startX: e.clientX,
+                            origStart: seg.start,
+                            origEnd: seg.end,
+                          })
                         }}
                       >
-                        {seg.text}
+                        <div
+                          className="nle-trim-handle left"
+                          onMouseDown={(e) => {
+                            e.stopPropagation()
+                            setSelectedSubIdx(i)
+                            setSubDragState({
+                              idx: i,
+                              kind: 'trim-left',
+                              startX: e.clientX,
+                              origStart: seg.start,
+                              origEnd: seg.end,
+                            })
+                          }}
+                        />
+                        <span style={{ padding: '0 4px', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {seg.text}
+                        </span>
+                        <div
+                          className="nle-trim-handle right"
+                          onMouseDown={(e) => {
+                            e.stopPropagation()
+                            setSelectedSubIdx(i)
+                            setSubDragState({
+                              idx: i,
+                              kind: 'trim-right',
+                              startX: e.clientX,
+                              origStart: seg.start,
+                              origEnd: seg.end,
+                            })
+                          }}
+                        />
                       </div>
                     )
                   })
                 )}
               </div>
 
-              {/* Track 3: AI Animation Cutaways (initially empty!) */}
+              {/* Track 3: AI Animation Cutaways (2-click start -> end!) */}
               <div className="nle-track-label">
                 <span>Track 3 · AI Animation Cutaways</span>
-                <span>{isSelecting ? (selections.length === 0 ? 'Empty — raw video only' : `${selections.length} selected`) : `${scenes.length} scenes`}</span>
+                <span style={{ color: pendingStart !== null ? '#c084fc' : undefined }}>
+                  {isSelecting
+                    ? pendingStart !== null
+                      ? `Start set at ${pendingStart.toFixed(1)}s — click Track 3 again for End time`
+                      : selections.length === 0
+                        ? 'Click start & click end on track to add animation'
+                        : `${selections.length} selected`
+                    : `${scenes.length} scenes`}
+                </span>
               </div>
-              <div className="nle-track" onClick={handleTimelineClick}>
+              <div className="nle-track" onClick={handleTrack3Click}>
+                {pendingStart !== null && (
+                  <div className="nle-pending-marker" style={{ left: `${(pendingStart / effectiveDur) * 100}%` }} />
+                )}
                 {isSelecting
                   ? selections.map((sel, idx) => {
                       const left = (sel.start_sec / effectiveDur) * 100
@@ -490,6 +648,7 @@ export function TimelineEditor({
                           onClick={(e) => {
                             e.stopPropagation()
                             setSelectedSelIdx(idx)
+                            setSelectedSubIdx(null)
                             seekTo(sel.start_sec)
                           }}
                           onMouseDown={(e) => {
@@ -562,30 +721,50 @@ export function TimelineEditor({
                     })}
               </div>
 
-              {/* Global Synced Playhead */}
-              <div className="nle-playhead" style={{ left: `${playheadPct}%` }} />
+              {/* Global Draggable Playhead Cursor */}
+              <div
+                className="nle-playhead"
+                style={{ left: `${playheadPct}%` }}
+                title="Drag playhead to scrub"
+                onMouseDown={(e) => {
+                  e.stopPropagation()
+                  setDraggingPlayhead(true)
+                }}
+              />
             </div>
           </div>
 
-          {/* Selection Inspector & Generate CTA */}
+          {/* Inline Subtitle Editor when a Subtitle block is clicked/slid */}
+          {selectedSub && selectedSubIdx !== null && transcript && (
+            <div style={{ background: 'var(--surface-2)', padding: 10, borderRadius: 10, border: '1px solid var(--border)', display: 'grid', gap: 8 }}>
+              <div className="row">
+                <strong style={{ fontSize: 13 }}>
+                  Edit Subtitle #{selectedSubIdx + 1} ({selectedSub.start.toFixed(2)}s – {selectedSub.end.toFixed(2)}s)
+                </strong>
+                <button className="btn btn-primary" disabled={savingSub} onClick={handleSaveSubtitles}>
+                  <Check size={14} /> {savingSub ? 'Saving...' : 'Save Subtitles'}
+                </button>
+              </div>
+              <input
+                className="input"
+                value={selectedSub.text}
+                onChange={(e) => {
+                  const val = e.target.value
+                  const nextSegs = transcript.transcript.segments.map((s, idx) =>
+                    idx === selectedSubIdx ? { ...s, text: val } : s,
+                  )
+                  onTranscriptChange?.({
+                    ...transcript,
+                    transcript: { ...transcript.transcript, segments: nextSegs },
+                  })
+                }}
+              />
+            </div>
+          )}
+
+          {/* Selection Inspector & Generate CTA (appears right after 2nd click!) */}
           {isSelecting && (
             <div style={{ background: 'var(--surface-2)', padding: 12, borderRadius: 10, border: '1px solid var(--border)', display: 'grid', gap: 10 }}>
-              {hasSubtitles && isAwaitingConfirm && (
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  <span className="muted" style={{ alignSelf: 'center' }}>Animate subtitle line:</span>
-                  {transcript?.transcript.segments.map((seg, i) => (
-                    <button
-                      key={i}
-                      className="btn"
-                      style={{ padding: '3px 8px', fontSize: 11 }}
-                      onClick={() => addSelectionAt(seg.start, seg.end, seg.text)}
-                    >
-                      + {seg.start.toFixed(1)}s–{seg.end.toFixed(1)}s
-                    </button>
-                  ))}
-                </div>
-              )}
-
               {selectedSelIdx !== null && selections[selectedSelIdx] && (
                 <div style={{ display: 'grid', gap: 8 }}>
                   <div style={{ display: 'grid', gridTemplateColumns: '95px 95px 1fr auto', gap: 8, alignItems: 'end' }}>
@@ -637,21 +816,23 @@ export function TimelineEditor({
                     </button>
                   </div>
 
-                  <textarea
-                    className="textarea"
-                    rows={2}
-                    placeholder="Prompt for AI animation in this range..."
+                  <input
+                    className="input"
+                    autoFocus
+                    placeholder="Optional prompt for AI animation in this range (e.g. 'monkey Prince Dubey wearing sunglasses')..."
                     value={selections[selectedSelIdx].prompt}
                     onChange={(e) => updateSelection(selectedSelIdx, { prompt: e.target.value })}
                   />
                 </div>
               )}
 
-              <div className="row" style={{ justifyContent: 'space-between' }}>
+              <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                 <span className="muted">
-                  {isAwaitingConfirm
-                    ? 'Subtitles ready! Add cutaway ranges above or click Generate to render.'
-                    : 'Waiting for subtitle generation to finish before generating cutaways...'}
+                  {pendingStart !== null
+                    ? `Start marked at ${pendingStart.toFixed(1)}s — click Track 3 again to set End time.`
+                    : isAwaitingConfirm
+                      ? '1st click on Track 3 = Start, 2nd click = End + Prompt. Then click Generate.'
+                      : 'Waiting for subtitle generation to finish before generating cutaways...'}
                 </span>
                 <button
                   className="btn btn-primary"
@@ -660,7 +841,7 @@ export function TimelineEditor({
                 >
                   <Sparkles size={14} />
                   {confirming
-                    ? 'Starting...'
+                    ? 'Generating...'
                     : `Generate ${selections.length} Clip${selections.length === 1 ? '' : 's'} & Render`}
                 </button>
               </div>
