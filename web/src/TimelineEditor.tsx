@@ -89,6 +89,7 @@ export function TimelineEditor({
   const [redoStack, setRedoStack] = useState<ManualTimelineSelection[][]>([])
   const [selectedSelIdx, setSelectedSelIdx] = useState<number | null>(null)
   const [confirming, setConfirming] = useState(false)
+  const [renderVersion, setRenderVersion] = useState(0)
   const [localError, setLocalError] = useState('')
 
   // Post-generation scene refinement
@@ -135,16 +136,31 @@ export function TimelineEditor({
     return `/api/v1/jobs/${encodeURIComponent(jobID)}/assets/${encodeURIComponent(filename)}`
   }, [localVideoUrl, jobID, inputKey])
 
-  const finalVideoSrc = useMemo(() => (jobID ? `${api.downloadUrl(jobID)}#t=0.01` : ''), [jobID])
+  const isRendering =
+    confirming ||
+    rerendering ||
+    ['generating_storyboard', 'generating_images', 'images_ready', 'animating', 'composing'].includes(stage)
+
+  const finalVideoSrc = useMemo(
+    () => (jobID ? `${api.downloadUrl(jobID)}?v=${renderVersion}#t=0.01` : ''),
+    [jobID, renderVersion],
+  )
   const activeVideoSrc = previewMode === 'final' && stage === 'completed' ? finalVideoSrc : rawVideoSrc
 
   useEffect(() => {
-    if (stage === 'completed') {
+    if (stage === 'completed' && !rerendering) {
+      setRenderVersion((v) => v + 1)
       setPreviewMode('final')
-    } else {
+    } else if (stage !== 'completed') {
       setPreviewMode('raw')
     }
-  }, [stage])
+  }, [stage, rerendering])
+
+  useEffect(() => {
+    if (isRendering && videoRef.current && !videoRef.current.paused) {
+      videoRef.current.pause()
+    }
+  }, [isRendering])
 
   // 60fps playhead sync whenever video is playing
   useEffect(() => {
@@ -521,30 +537,31 @@ export function TimelineEditor({
       <div className="nle-studio">
         {/* Live Composited Video Preview (reflects subtitle edits + AI cutaways in real time!) */}
         <div className="nle-viewport">
-          {activeCutaway && (
+          {isRendering && (
+            <div className="nle-render-buffer">
+              <Loader2 size={28} className="spin" color="#818cf8" />
+              <div style={{ fontWeight: 700, fontSize: 14 }}>
+                Rendering AI Video... Please wait
+              </div>
+              <div className="muted" style={{ fontSize: 12 }}>
+                Stage: {rerendering ? 're-rendering' : stage.replace(/_/g, ' ')}
+              </div>
+            </div>
+          )}
+
+          {activeCutaway && !isRendering && (
             <div className={`nle-anim-layer ${activeCutaway.mode}`}>
               {activeCutaway.previewUrl ? (
                 <img src={activeCutaway.previewUrl} alt={activeCutaway.prompt} />
               ) : (
                 <div style={{ padding: 14, textAlign: 'center' }}>
-                  {['generating_storyboard', 'generating_images', 'animating', 'composing'].includes(stage) ? (
-                    <>
-                      <Loader2 size={22} className="spin" style={{ marginBottom: 6 }} />
-                      <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>
-                        Generating AI Visual ({activeCutaway.mode.replace(/_/g, ' ')})...
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles size={22} style={{ marginBottom: 6 }} />
-                      <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>
-                        AI Cutaway ({activeCutaway.mode.replace(/_/g, ' ')})
-                      </div>
-                      <div style={{ fontSize: 11, opacity: 0.9 }}>
-                        {activeCutaway.prompt}
-                      </div>
-                    </>
-                  )}
+                  <Sparkles size={22} style={{ marginBottom: 6 }} />
+                  <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>
+                    AI Cutaway ({activeCutaway.mode.replace(/_/g, ' ')})
+                  </div>
+                  <div style={{ fontSize: 11, opacity: 0.9 }}>
+                    {activeCutaway.prompt}
+                  </div>
                 </div>
               )}
             </div>
