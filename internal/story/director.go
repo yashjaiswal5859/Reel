@@ -78,9 +78,13 @@ func (d *Director) Direct(ctx context.Context, transcript *asr.TranscribeRespons
 }
 
 func (d *Director) analyzeStory(ctx context.Context, timedTranscript string) (*StoryAnalysis, llm.Usage, string, error) {
-	sysPrompt := `You are an expert story analyst and animation director.
-Read the ENTIRE timed transcript first to understand the complete story before breaking it down.
-Return ONLY valid JSON matching this schema:
+	sysPrompt := `You are an expert story analyst, Named Entity Recognition (NER) specialist, and animation director.
+Read the ENTIRE timed transcript first (which may be in English, Hindi, Hinglish, or other languages) to understand the complete story and every named character/entity before breaking it down.
+CRITICAL NER & VISUAL GROUNDING RULES:
+1. Strictly link every character name to what the story says they actually ARE (species, role, or object). For example, if the transcript says "a monkey named Prince Dubey", Prince Dubey's entity_type MUST be "monkey" (NOT a human prince/boy).
+2. Always populate "entity_type" with the concrete visual noun (e.g. "monkey", "lion", "human boy", "robot").
+3. Always begin "physical_appearance" with the entity_type and concrete visual traits (e.g. "Small brown monkey with long tail", "Large golden lion with thick mane"). Never omit the species/entity_type.
+4. Return ONLY valid JSON matching this schema:
 {
   "title": "string",
   "summary": "string",
@@ -89,6 +93,7 @@ Return ONLY valid JSON matching this schema:
     {
       "id": "char_1",
       "name": "string",
+      "entity_type": "string",
       "physical_appearance": "string",
       "face_and_hairstyle": "string",
       "clothing": "string",
@@ -134,7 +139,7 @@ Rules:
 1. Cover the transcript chronologically with no negative or overlapping timestamps.
 2. Choose the best visual_type for each scene from: character_animation, environment_illustration, object_animation, animated_diagram, chart_infographic, kinetic_typography, visual_metaphor, static_motion.
 3. Maintain narrative continuity in continuity_state (if a character picks up an object in scene 1, keep it in object_ownership in scene 2 unless put down).
-4. Reference characters ONLY by their IDs from the Character Bible.
+4. Reference characters ONLY by their IDs from the Character Bible, and in every scene's description and actions ALWAYS state each character's entity_type (e.g., "the monkey Prince Dubey", "the lion Vaisez") — never use a proper name alone without its species/entity_type.
 5. Return ONLY valid JSON: {"scenes": [ ... ]} where each scene has:
    scene_id, index (1-based), start_sec, end_sec, transcript_text, visual_type, description, location, character_ids, objects, actions, camera_motion, transition, continuity_state.`, style)
 

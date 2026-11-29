@@ -32,6 +32,7 @@ const (
 type CharacterProfile struct {
 	ID                    string   `json:"id"`
 	Name                  string   `json:"name"`
+	EntityType            string   `json:"entity_type,omitempty"` // Concrete visual noun: e.g. "monkey", "lion", "young man", "robot"
 	PhysicalAppearance    string   `json:"physical_appearance"`
 	FaceAndHairstyle      string   `json:"face_and_hairstyle"`
 	Clothing              string   `json:"clothing"`

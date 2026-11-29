@@ -43,3 +43,33 @@ func TestBuildPrompts_IncludesStyleBibleAndContinuity(t *testing.T) {
 	assert.Contains(t, sp, "Leo holding glowing sword")
 	assert.Contains(t, sp, "mystic forest")
 }
+
+func TestBuildPrompts_GroundsEntityTypeOverMisleadingName(t *testing.T) {
+	char := story.CharacterProfile{
+		ID:                 "char_2",
+		Name:               "Prince Dubey",
+		EntityType:         "monkey",
+		PhysicalAppearance: "Small brown monkey with agile limbs",
+		FaceAndHairstyle:   "Expressive monkey face",
+		Clothing:           "None",
+		Colors:             []string{"Brown", "Beige"},
+	}
+
+	cp, _ := story.BuildCharacterSheetPrompt(char, story.Style2DCartoon)
+	assert.Contains(t, cp, "a monkey")
+	assert.NotContains(t, cp, "Prince")
+	assert.NotContains(t, cp, "wearing None")
+
+	scene := story.Scene{
+		SceneID:      "scene_3",
+		Description:  "Prince Dubey is writing in a notebook",
+		Location:     "Jungle",
+		CharacterIDs: []string{"char_2"},
+		Actions:      []string{"Prince Dubey writes happily"},
+	}
+
+	sp, _ := story.BuildScenePrompt(scene, []story.CharacterProfile{char}, story.Style2DCartoon)
+	assert.Contains(t, sp, "the monkey is writing in a notebook")
+	assert.Contains(t, sp, "character: monkey (Small brown monkey")
+	assert.NotContains(t, sp, "Prince")
+}
