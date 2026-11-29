@@ -47,7 +47,8 @@ func (s *sequenceLLM) Generate(_ context.Context, _ llm.GenerateRequest) (*llm.G
 			}` + "\n```",
 		}, nil
 	}
-	return &llm.GenerateResponse{
+	if s.calls == 2 {
+		return &llm.GenerateResponse{
 		Provider: "mock-llm",
 		Model:    "llama-3.3-70b",
 		Usage:    llm.Usage{PromptTokens: 150, CompletionTokens: 80, TotalTokens: 230},
@@ -86,8 +87,60 @@ func (s *sequenceLLM) Generate(_ context.Context, _ llm.GenerateRequest) (*llm.G
 					"continuity_state": {"object_ownership": {"glowing sword": "char_1"}}
 				}
 			]
-		}`,
+		}` + "\n",
+		}, nil
+	}
+	return &llm.GenerateResponse{
+		Provider: "mock-llm",
+		Model:    "llama-3.3-70b",
+		Usage:    llm.Usage{PromptTokens: 10, CompletionTokens: 10, TotalTokens: 20},
+		Content:  `{"approved": true, "score": 9, "critique": ""}`,
 	}, nil
+}
+
+type evalLoopLLM struct {
+	calls int
+}
+
+func (e *evalLoopLLM) Name() string { return "mock-eval-llm" }
+func (e *evalLoopLLM) Generate(_ context.Context, _ llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	e.calls++
+	switch e.calls {
+	case 1:
+		return &llm.GenerateResponse{
+			Usage:   llm.Usage{TotalTokens: 100},
+			Content: `{"title":"Monkey Story","summary":"Prince Dubey the monkey jumps.","tone":"funny","characters":[{"id":"char_1","name":"Prince Dubey","entity_type":"monkey","physical_appearance":"small brown monkey"}],"locations":["jungle"],"key_objects":[],"chronological_events":["jumps"],"relationships":[]}`,
+		}, nil
+	case 2:
+		return &llm.GenerateResponse{
+			Usage:   llm.Usage{TotalTokens: 150},
+			Content: `{"scenes":[{"scene_id":"sc_1","index":1,"start_sec":0,"end_sec":4,"transcript_text":"Hello guys","visual_type":"character_animation","display_mode":"split_screen","description":"Prince Dubey waves","location":"jungle","character_ids":["char_1"]}]}`,
+		}, nil
+	case 3:
+		return &llm.GenerateResponse{
+			Usage:   llm.Usage{TotalTokens: 50},
+			Content: `{"approved":false,"score":5,"critique":"Use presenter_only for intro 'Hello guys' and mention monkey entity_type.","issues":["NER","pacing"]}`,
+		}, nil
+	default:
+		return &llm.GenerateResponse{
+			Usage:   llm.Usage{TotalTokens: 160},
+			Content: `{"scenes":[{"scene_id":"sc_1","index":1,"start_sec":0,"end_sec":4,"transcript_text":"Hello guys","visual_type":"character_animation","display_mode":"presenter_only","description":"Speaker greets camera","location":"studio","character_ids":[]}]}`,
+		}, nil
+	}
+}
+
+func TestDirector_EvaluatorOptimizerLoop(t *testing.T) {
+	dir, err := story.NewDirector(&evalLoopLLM{})
+	require.NoError(t, err)
+
+	transcript := &asr.TranscribeResponse{
+		Segments: []asr.Segment{{Text: "Hello guys", Start: 0, End: 4}},
+	}
+	res, err := dir.Direct(context.Background(), transcript, story.Style2DCartoon)
+	require.NoError(t, err)
+	assert.Equal(t, 460, res.Usage.TotalTokens)
+	require.Len(t, res.Storyboard.Scenes, 1)
+	assert.Equal(t, story.DisplayPresenterOnly, res.Storyboard.Scenes[0].DisplayMode)
 }
 
 func TestDirector_DirectAndValidate(t *testing.T) {
@@ -103,7 +156,7 @@ func TestDirector_DirectAndValidate(t *testing.T) {
 
 	res, err := dir.Direct(context.Background(), transcript, story.Style2DCartoon)
 	require.NoError(t, err)
-	assert.Equal(t, 380, res.Usage.TotalTokens)
+	assert.Equal(t, 400, res.Usage.TotalTokens)
 	require.Len(t, res.Storyboard.CharacterBible, 1)
 	require.Len(t, res.Storyboard.Scenes, 2)
 	assert.Equal(t, "char_1", res.Storyboard.Scenes[1].Continuity.ObjectOwnership["glowing sword"])

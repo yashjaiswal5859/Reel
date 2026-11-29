@@ -75,18 +75,20 @@ func main() {
 	if err != nil {
 		log.Warn("asr provider not initialized", "error", err)
 	}
+	llmProvider, err := llm.NewWithFallback(cfg.AI)
+	if err != nil {
+		log.Warn("llm provider not initialized", "error", err)
+	}
+
 	asrActs := &activities.ASRActivities{
 		Storage: st,
 		ASR:     asrProvider,
+		LLM:     llmProvider,
 	}
 	subActs := &activities.SubtitleActivities{
 		Storage: st,
 	}
 
-	llmProvider, err := llm.NewWithFallback(cfg.AI)
-	if err != nil {
-		log.Warn("llm provider not initialized", "error", err)
-	}
 	storyActs := &activities.StoryActivities{
 		Storage: st,
 		LLM:     llmProvider,
@@ -99,6 +101,7 @@ func main() {
 	imgActs := &activities.ImageActivities{
 		Storage:        st,
 		ImageGen:       imgProvider,
+		LLM:            llmProvider,
 		MaxConcurrency: 3,
 	}
 

@@ -12,6 +12,7 @@ import (
 
 	"go.temporal.io/sdk/temporal"
 	"reel/internal/ai/imagegen"
+	"reel/internal/ai/llm"
 	"reel/internal/storage"
 	"reel/internal/story"
 )
@@ -20,6 +21,7 @@ import (
 type ImageActivities struct {
 	Storage        storage.Strategy
 	ImageGen       imagegen.Strategy
+	LLM            llm.Strategy
 	MaxConcurrency int
 }
 
@@ -190,6 +192,9 @@ func (a *ImageActivities) GenerateSceneImages(ctx context.Context, input ImageGe
 			}
 
 			prompt, neg := story.BuildScenePrompt(scenes[idx], doc.Storyboard.CharacterBible, doc.Storyboard.Style)
+			if a.LLM != nil {
+				prompt, neg = a.optimizeImagePrompt(subCtx, prompt, neg, scenes[idx], doc.Storyboard.CharacterBible)
+			}
 			var refs []string
 			for _, cid := range scenes[idx].CharacterIDs {
 				if u, ok := charRefURLs[cid]; ok {
@@ -270,4 +275,55 @@ func (a *ImageActivities) saveStoryboard(ctx context.Context, key string, doc *S
 		return fmt.Errorf("marshal storyboard: %w", err)
 	}
 	return a.Storage.Put(ctx, key, bytes.NewReader(payload), int64(len(payload)), "application/json")
+}
+
+// optimizeImagePrompt acts as a cheap Pre-ImageGen Critic to ensure moderation safety,
+// strict entity_type grounding, and vivid composition before calling paid ImageGen APIs.
+func (a *ImageActivities) optimizeImagePrompt(ctx context.Context, prompt, neg string, scene story.Scene, bible []story.CharacterProfile) (string, string) {
+	bibleJSON, _ := json.Marshal(bible)
+	sysPrompt := `You are an Image Generation Prompt Critic & Safety Optimizer.
+Review the draft image prompt before it is sent to an expensive image model:
+1. Moderation Safety: Replace any words that might trigger content moderation (violence, weapons, blood, fighting, scary threats) with safe, stylized, family-friendly visual equivalents while preserving the story emotion.
+2. Strict NER Grounding: Ensure every character's concrete species/entity_type from the Character Bible is unmistakable and never confused with a human role (e.g., if entity_type is "monkey", do NOT include words like "prince" or "king" that could draw a human).
+3. Visual Punch: Make lighting, framing, and expression vivid and cinematic for the scene.
+Keep the prompt concise (under 120 words). Return ONLY valid JSON: {"prompt": "...", "negative_prompt": "..."}`
+
+	userMsg := fmt.Sprintf("Character Bible:\n%s\n\nScene Narration: %s\nDraft Prompt: %s\nDraft Negative: %s",
+		string(bibleJSON), scene.TranscriptText, prompt, neg)
+
+	resp, err := a.LLM.Generate(ctx, llm.GenerateRequest{
+		Messages: []llm.Message{
+			{Role: "system", Content: sysPrompt},
+			{Role: "user", Content: userMsg},
+		},
+		Temperature: 0.2,
+		JSONMode:    true,
+	})
+	if err != nil {
+		return prompt, neg
+	}
+
+	raw := strings.TrimSpace(resp.Content)
+	if strings.HasPrefix(raw, "```") {
+		if idx := strings.Index(raw, "\n"); idx != -1 {
+			raw = raw[idx+1:]
+		}
+		if idx := strings.LastIndex(raw, "```"); idx != -1 {
+			raw = raw[:idx]
+		}
+	}
+	var out struct {
+		Prompt         string `json:"prompt"`
+		NegativePrompt string `json:"negative_prompt"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &out); err != nil {
+		return prompt, neg
+	}
+	if strings.TrimSpace(out.Prompt) != "" {
+		prompt = strings.TrimSpace(out.Prompt)
+	}
+	if strings.TrimSpace(out.NegativePrompt) != "" {
+		neg = strings.TrimSpace(out.NegativePrompt)
+	}
+	return prompt, neg
 }

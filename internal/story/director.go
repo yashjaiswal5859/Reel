@@ -48,9 +48,35 @@ func (d *Director) Direct(ctx context.Context, transcript *asr.TranscribeRespons
 		return nil, fmt.Errorf("story analysis: %w", err)
 	}
 
-	scenes, u2, model2, err := d.generateStoryboard(ctx, formattedTranscript, analysis, style)
+	scenes, u2, model2, err := d.generateStoryboard(ctx, formattedTranscript, analysis, style, "")
 	if err != nil {
 		return nil, fmt.Errorf("storyboard generation: %w", err)
+	}
+
+	totalUsage := llm.Usage{
+		PromptTokens:     u1.PromptTokens + u2.PromptTokens,
+		CompletionTokens: u1.CompletionTokens + u2.CompletionTokens,
+		TotalTokens:      u1.TotalTokens + u2.TotalTokens,
+	}
+
+	// LangGraph-style Evaluator-Optimizer loop: Critic evaluates draft for NER grounding,
+	// display_mode variety, cost efficiency (presenter_only), and creativity; refines once if needed.
+	eval, uEval, evalErr := d.evaluateStoryboard(ctx, formattedTranscript, analysis, scenes)
+	totalUsage.PromptTokens += uEval.PromptTokens
+	totalUsage.CompletionTokens += uEval.CompletionTokens
+	totalUsage.TotalTokens += uEval.TotalTokens
+
+	if evalErr == nil && !eval.Approved && eval.Score < 8 && strings.TrimSpace(eval.Critique) != "" {
+		refined, uRef, modelRef, refErr := d.generateStoryboard(ctx, formattedTranscript, analysis, style, eval.Critique)
+		totalUsage.PromptTokens += uRef.PromptTokens
+		totalUsage.CompletionTokens += uRef.CompletionTokens
+		totalUsage.TotalTokens += uRef.TotalTokens
+		if refErr == nil && len(refined) > 0 {
+			scenes = refined
+			if modelRef != "" {
+				model2 = modelRef
+			}
+		}
 	}
 
 	sb := &Storyboard{
@@ -69,11 +95,7 @@ func (d *Director) Direct(ctx context.Context, transcript *asr.TranscribeRespons
 		Storyboard: sb,
 		Provider:   d.llm.Name(),
 		Model:      usedModel,
-		Usage: llm.Usage{
-			PromptTokens:     u1.PromptTokens + u2.PromptTokens,
-			CompletionTokens: u1.CompletionTokens + u2.CompletionTokens,
-			TotalTokens:      u1.TotalTokens + u2.TotalTokens,
-		},
+		Usage:      totalUsage,
 	}, nil
 }
 
@@ -127,7 +149,7 @@ CRITICAL NER & VISUAL GROUNDING RULES:
 	return &analysis, resp.Usage, resp.Model, nil
 }
 
-func (d *Director) generateStoryboard(ctx context.Context, timedTranscript string, analysis *StoryAnalysis, style VisualStyle) ([]Scene, llm.Usage, string, error) {
+func (d *Director) generateStoryboard(ctx context.Context, timedTranscript string, analysis *StoryAnalysis, style VisualStyle, critiqueFeedback string) ([]Scene, llm.Usage, string, error) {
 	analysisJSON, err := json.Marshal(analysis)
 	if err != nil {
 		return nil, llm.Usage{}, "", err
@@ -160,13 +182,16 @@ CONTINUITY & NER GROUNDING RULES:
    scene_id, index (1-based), start_sec, end_sec, transcript_text, visual_type, display_mode, description, location, character_ids, objects, actions, camera_motion, transition, continuity_state.`, style)
 
 	userMsg := fmt.Sprintf("Story Analysis:\n%s\n\nTimed Transcript:\n%s", string(analysisJSON), timedTranscript)
+	if strings.TrimSpace(critiqueFeedback) != "" {
+		userMsg += "\n\nCRITIC FEEDBACK TO FIX IN THIS REVISION:\n" + critiqueFeedback
+	}
 
 	resp, err := d.llm.Generate(ctx, llm.GenerateRequest{
 		Messages: []llm.Message{
 			{Role: "system", Content: sysPrompt},
 			{Role: "user", Content: userMsg},
 		},
-		Temperature: 0.65,
+		Temperature: 0.75,
 		JSONMode:    true,
 	})
 	if err != nil {
@@ -183,6 +208,58 @@ CONTINUITY & NER GROUNDING RULES:
 		wrapper.Scenes[i].DisplayMode = NormalizeDisplayMode(DisplayMode(strings.ToLower(strings.TrimSpace(string(wrapper.Scenes[i].DisplayMode)))))
 	}
 	return wrapper.Scenes, resp.Usage, resp.Model, nil
+}
+
+type storyboardEval struct {
+	Approved bool     `json:"approved"`
+	Score    int      `json:"score"`
+	Critique string   `json:"critique"`
+	Issues   []string `json:"issues"`
+}
+
+func (d *Director) evaluateStoryboard(ctx context.Context, timedTranscript string, analysis *StoryAnalysis, scenes []Scene) (storyboardEval, llm.Usage, error) {
+	analysisJSON, _ := json.Marshal(analysis)
+	scenesJSON, _ := json.Marshal(scenes)
+
+	sysPrompt := `You are a Senior Storyboard Critic & Cost-Efficiency Editor.
+Evaluate the generated scenes against the Character Bible and Timed Transcript on 4 strict criteria:
+1. NER Grounding: Does every scene description/action explicitly match each character's entity_type (e.g., if a character is a "monkey", never imply they are a human)?
+2. Dynamic Pacing & Cost Efficiency: Does the storyboard vary display_mode (presenter_only, split_screen, full_animation, picture_in_picture) instead of repeating one mode? Are conversational/intro/direct-camera lines marked "presenter_only" so we don't waste money generating unnecessary animations?
+3. Creativity: Are visual descriptions, camera motions, and transitions vivid and engaging?
+4. Timeline Coverage: Are timestamps chronological, non-overlapping, and covering the transcript?
+
+Return ONLY valid JSON:
+{
+  "approved": true/false,
+  "score": 1-10,
+  "critique": "concise actionable instructions if score < 8, otherwise empty",
+  "issues": ["issue 1"]
+}`
+
+	userMsg := fmt.Sprintf("Character Bible & Analysis:\n%s\n\nTimed Transcript:\n%s\n\nDraft Scenes:\n%s",
+		string(analysisJSON), timedTranscript, string(scenesJSON))
+
+	resp, err := d.llm.Generate(ctx, llm.GenerateRequest{
+		Messages: []llm.Message{
+			{Role: "system", Content: sysPrompt},
+			{Role: "user", Content: userMsg},
+		},
+		Temperature: 0.1,
+		JSONMode:    true,
+	})
+	if err != nil {
+		return storyboardEval{Approved: true, Score: 8}, llm.Usage{}, err
+	}
+
+	var eval storyboardEval
+	if err := json.Unmarshal([]byte(stripJSONFence(resp.Content)), &eval); err != nil {
+		return storyboardEval{Approved: true, Score: 8}, resp.Usage, err
+	}
+	// If mock/provider omitted score entirely, default to approved so we don't loop needlessly.
+	if eval.Score == 0 && !eval.Approved && strings.TrimSpace(eval.Critique) == "" {
+		eval.Approved = true
+	}
+	return eval, resp.Usage, nil
 }
 
 func formatTimedTranscript(t *asr.TranscribeResponse) string {
