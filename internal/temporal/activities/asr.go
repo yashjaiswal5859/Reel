@@ -157,6 +157,7 @@ Return ONLY valid JSON: {"segments": [{"index": 0, "text": "corrected text"}]}`
 	for _, s := range out.Segments {
 		if s.Index >= 0 && s.Index < len(resp.Segments) && strings.TrimSpace(s.Text) != "" {
 			resp.Segments[s.Index].Text = strings.TrimSpace(s.Text)
+			asr.SyncSegmentWords(&resp.Segments[s.Index])
 		}
 	}
 	for i, s := range resp.Segments {

@@ -245,14 +245,14 @@ export function TimelineEditor({
         if (i !== subDragState.idx) return seg
         if (subDragState.kind === 'move') {
           const ns = Math.max(0, Math.min(effectiveDur - dur, subDragState.origStart + deltaSec))
-          return { ...seg, start: Number(ns.toFixed(2)), end: Number((ns + dur).toFixed(2)) }
+          return { ...seg, start: Number(ns.toFixed(2)), end: Number((ns + dur).toFixed(2)), words: undefined }
         }
         if (subDragState.kind === 'trim-left') {
           const ns = Math.max(0, Math.min(seg.end - 0.25, subDragState.origStart + deltaSec))
-          return { ...seg, start: Number(ns.toFixed(2)) }
+          return { ...seg, start: Number(ns.toFixed(2)), words: undefined }
         }
         const ne = Math.min(effectiveDur, Math.max(seg.start + 0.25, subDragState.origEnd + deltaSec))
-        return { ...seg, end: Number(ne.toFixed(2)) }
+        return { ...seg, end: Number(ne.toFixed(2)), words: undefined }
       })
       onTranscriptChange({
         ...transcript,
@@ -860,7 +860,7 @@ export function TimelineEditor({
                 onChange={(e) => {
                   const val = e.target.value
                   const nextSegs = transcript.transcript.segments.map((s, idx) =>
-                    idx === selectedSubIdx ? { ...s, text: val } : s,
+                    idx === selectedSubIdx ? { ...s, text: val, words: undefined } : s,
                   )
                   onTranscriptChange?.({
                     ...transcript,
