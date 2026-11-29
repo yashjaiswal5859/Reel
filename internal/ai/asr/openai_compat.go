@@ -122,6 +122,13 @@ func (c *openAICompatClient) Transcribe(ctx context.Context, req TranscribeReque
 				return
 			}
 		}
+		if prompt := strings.TrimSpace(req.Prompt); prompt != "" {
+			if err := mw.WriteField("prompt", prompt); err != nil {
+				_ = pw.CloseWithError(err)
+				errCh <- err
+				return
+			}
+		}
 
 		fw, err := mw.CreateFormFile("file", filename)
 		if err != nil {

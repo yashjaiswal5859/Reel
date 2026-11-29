@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"go.temporal.io/sdk/temporal"
 	"reel/internal/ai/asr"
@@ -19,9 +20,10 @@ type ASRActivities struct {
 
 // TranscribeInput identifies the extracted audio to transcribe.
 type TranscribeInput struct {
-	JobID    string `json:"job_id"`
-	AudioKey string `json:"audio_key"`
-	Language string `json:"language,omitempty"`
+	JobID    string   `json:"job_id"`
+	AudioKey string   `json:"audio_key"`
+	Language string   `json:"language,omitempty"`
+	Keywords []string `json:"keywords,omitempty"`
 }
 
 // TranscribeOutput holds the stored transcript key and quality summary.
@@ -50,10 +52,16 @@ func (a *ASRActivities) TranscribeAudio(ctx context.Context, input TranscribeInp
 	}
 	defer rc.Close()
 
+	var sttPrompt string
+	if len(input.Keywords) > 0 {
+		sttPrompt = "Proper names and keywords: " + strings.Join(input.Keywords, ", ")
+	}
+
 	resp, err := a.ASR.Transcribe(ctx, asr.TranscribeRequest{
 		Audio:    rc,
 		Filename: "audio.wav",
 		Language: input.Language,
+		Prompt:   sttPrompt,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("asr transcribe: %w", err)

@@ -18,6 +18,7 @@ const (
 type VideoJobInput struct {
 	JobID        string                    `json:"job_id"`
 	InputKey     string                    `json:"input_key"`
+	Keywords     []string                  `json:"keywords,omitempty"`
 	ExportConfig *composition.ExportConfig `json:"export_config,omitempty"`
 }
 
@@ -80,6 +81,7 @@ func VideoProcessingWorkflow(ctx workflow.Context, input VideoJobInput) (*media.
 	if err := workflow.ExecuteActivity(actCtx, asrActs.TranscribeAudio, activities.TranscribeInput{
 		JobID:    input.JobID,
 		AudioKey: prepOut.AudioKey,
+		Keywords: input.Keywords,
 	}).Get(ctx, &asrOut); err != nil {
 		status.Stage = media.StageFailed
 		status.Error = err.Error()

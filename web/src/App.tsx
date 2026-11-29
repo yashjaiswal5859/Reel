@@ -58,6 +58,7 @@ export default function App() {
   // Upload + estimator state
   const [uploadPct, setUploadPct] = useState<number | null>(null)
   const [dragOver, setDragOver] = useState(false)
+  const [sttKeywords, setSttKeywords] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
   const [estDuration, setEstDuration] = useState(60)
   const [estQuality, setEstQuality] = useState('1080p')
@@ -148,7 +149,7 @@ export default function App() {
     setError('')
     setUploadPct(0)
     try {
-      const res = await api.uploadVideo(file, setUploadPct)
+      const res = await api.uploadVideo(file, setUploadPct, sttKeywords)
       setJobID(res.job_id)
       setJobInput(res.job_id)
       setUploadPct(null)
@@ -274,6 +275,21 @@ export default function App() {
         <div className="grid-2">
           <div className="card">
             <h2 className="card-title"><Upload size={18} /> Upload Narration Video</h2>
+            <div style={{ marginBottom: 14 }}>
+              <label className="muted" style={{ display: 'block', marginBottom: 6 }}>
+                Keywords &amp; Character Names (STT Hint — comma separated)
+              </label>
+              <input
+                className="input"
+                style={{ width: '100%' }}
+                placeholder="e.g. Yash, Prince Dubey, Mumbai"
+                value={sttKeywords}
+                onChange={(e) => setSttKeywords(e.target.value)}
+              />
+              <div className="muted" style={{ marginTop: 4, fontSize: '0.76rem' }}>
+                Guides speech-to-text spelling for names, Hinglish/Hindi words, and domain terms.
+              </div>
+            </div>
             <div
               className={`dropzone ${dragOver ? 'drag' : ''}`}
               onClick={() => fileRef.current?.click()}

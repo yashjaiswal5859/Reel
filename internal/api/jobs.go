@@ -118,6 +118,7 @@ func (h *jobHandler) upload(c *gin.Context) {
 
 	var uploadedKey string
 	var jobID string
+	var keywords []string
 
 	for {
 		part, err := mr.NextPart()
@@ -136,7 +137,14 @@ func (h *jobHandler) upload(c *gin.Context) {
 			return
 		}
 
-		if part.FormName() != "video" {
+		if part.FormName() == "keywords" {
+			rawKW, _ := io.ReadAll(io.LimitReader(part, 2048))
+			_ = part.Close()
+			keywords = parseKeywords(string(rawKW))
+			continue
+		}
+
+		if part.FormName() != "video" || uploadedKey != "" {
 			_ = part.Close()
 			continue
 		}
@@ -192,7 +200,6 @@ func (h *jobHandler) upload(c *gin.Context) {
 			return
 		}
 		_ = part.Close()
-		break
 	}
 
 	if uploadedKey == "" {
@@ -203,6 +210,7 @@ func (h *jobHandler) upload(c *gin.Context) {
 	if err := h.jobs.StartVideoJob(c.Request.Context(), workflows.VideoJobInput{
 		JobID:    jobID,
 		InputKey: uploadedKey,
+		Keywords: keywords,
 	}); err != nil {
 		// Clean up orphaned upload on workflow dispatch failure.
 		_ = h.storage.Delete(context.Background(), uploadedKey)
@@ -251,4 +259,14 @@ func newJobID() (string, error) {
 		return "", err
 	}
 	return "job-" + hex.EncodeToString(b), nil
+}
+
+func parseKeywords(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if s := strings.TrimSpace(part); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }

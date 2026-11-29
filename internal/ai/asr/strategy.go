@@ -27,6 +27,7 @@ type TranscribeRequest struct {
 	Filename string
 	Language string // optional ISO-639-1 hint; empty for auto-detect
 	Model    string // optional override
+	Prompt   string // optional vocabulary/proper-name hint for STT
 }
 
 // TranscribeResponse contains the normalized transcript and word timestamps.

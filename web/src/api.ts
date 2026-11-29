@@ -126,7 +126,11 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
-  uploadVideo: (file: File, onProgress?: (pct: number) => void): Promise<{ job_id: string; stage: string }> =>
+  uploadVideo: (
+    file: File,
+    onProgress?: (pct: number) => void,
+    keywords?: string,
+  ): Promise<{ job_id: string; stage: string }> =>
     new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest()
       xhr.open('POST', '/api/v1/jobs/upload')
@@ -149,6 +153,9 @@ export const api = {
       }
       xhr.onerror = () => reject(new Error('Network error during upload'))
       const form = new FormData()
+      if (keywords && keywords.trim()) {
+        form.append('keywords', keywords.trim())
+      }
       form.append('video', file)
       xhr.send(form)
     }),
