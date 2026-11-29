@@ -243,13 +243,15 @@ func VideoProcessingWorkflow(ctx workflow.Context, input VideoJobInput) (*media.
 
 // ReRenderInput re-renders animation and final composition after timeline/scene prompt edits.
 type ReRenderInput struct {
-	JobID            string                    `json:"job_id"`
-	InputKey         string                    `json:"input_key"`
-	StoryboardKey    string                    `json:"storyboard_key"`
-	SubtitlesASSKey  string                    `json:"subtitles_ass_key"`
-	AnimationMode    string                    `json:"animation_mode,omitempty"`
-	ExpectedDuration float64                   `json:"expected_duration_sec"`
-	ExportConfig     *composition.ExportConfig `json:"export_config,omitempty"`
+	JobID            string                               `json:"job_id"`
+	InputKey         string                               `json:"input_key"`
+	TranscriptKey    string                               `json:"transcript_key,omitempty"`
+	StoryboardKey    string                               `json:"storyboard_key"`
+	SubtitlesASSKey  string                               `json:"subtitles_ass_key"`
+	AnimationMode    string                               `json:"animation_mode,omitempty"`
+	ExpectedDuration float64                              `json:"expected_duration_sec"`
+	ExportConfig     *composition.ExportConfig            `json:"export_config,omitempty"`
+	Selections       []activities.ManualTimelineSelection `json:"selections,omitempty"`
 }
 
 // ReRenderWorkflow re-runs animation rendering and final composition for an existing job.
@@ -280,6 +282,40 @@ func ReRenderWorkflow(ctx workflow.Context, input ReRenderInput) (*media.JobStat
 		},
 	}
 	actCtx := workflow.WithActivityOptions(ctx, ao)
+
+	if len(input.Selections) > 0 && input.TranscriptKey != "" {
+		var storyActs *activities.StoryActivities
+		var storyOut activities.StoryOutput
+		if err := workflow.ExecuteActivity(actCtx, storyActs.MergeManualSelections, activities.ManualStoryInput{
+			JobID:            input.JobID,
+			TranscriptKey:    input.TranscriptKey,
+			VideoDurationSec: input.ExpectedDuration,
+			Selections:       input.Selections,
+		}).Get(ctx, &storyOut); err != nil {
+			status.Stage = media.StageFailed
+			status.Error = err.Error()
+			return &status, err
+		}
+		input.StoryboardKey = storyOut.StoryboardKey
+
+		status.Stage = media.StageGeneratingImages
+		status.Progress = 92
+		var imgActs *activities.ImageActivities
+		var sceneImgOut activities.ImageGenOutput
+		if err := workflow.ExecuteActivity(actCtx, imgActs.GenerateSceneImages, activities.ImageGenInput{
+			JobID:         input.JobID,
+			StoryboardKey: input.StoryboardKey,
+			Width:         1024,
+			Height:        1024,
+		}).Get(ctx, &sceneImgOut); err != nil {
+			status.Stage = media.StageFailed
+			status.Error = err.Error()
+			return &status, err
+		}
+	}
+
+	status.Stage = media.StageAnimating
+	status.Progress = 95
 
 	var animOut activities.AnimationOutput
 	var animActs *activities.AnimationActivities

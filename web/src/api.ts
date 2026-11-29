@@ -207,7 +207,7 @@ export const api = {
       body: JSON.stringify({ selections }),
     }),
 
-  reRender: (jobID: string, body?: { animation_mode?: string }) =>
+  reRender: (jobID: string, body?: { animation_mode?: string; selections?: ManualTimelineSelection[] }) =>
     reqJSON<{ job_id: string; render_id: string; status: string }>(`/api/v1/jobs/${encodeURIComponent(jobID)}/render`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

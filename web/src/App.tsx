@@ -237,12 +237,12 @@ export default function App() {
     }
   }
 
-  const handleReRender = async () => {
+  const handleReRender = async (selections?: import('./api').ManualTimelineSelection[]) => {
     if (!jobID) return
     setRerendering(true)
     setError('')
     try {
-      const res = await api.reRender(jobID, { animation_mode: animationMode })
+      const res = await api.reRender(jobID, { animation_mode: animationMode, selections })
       const pollRender = async () => {
         for (let i = 0; i < 120; i++) {
           await new Promise((r) => setTimeout(r, 2000))

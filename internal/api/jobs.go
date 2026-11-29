@@ -374,8 +374,9 @@ func (h *jobHandler) reRender(c *gin.Context) {
 	}
 
 	var body struct {
-		AnimationMode string                    `json:"animation_mode,omitempty"`
-		ExportConfig  *composition.ExportConfig `json:"export_config,omitempty"`
+		AnimationMode string                               `json:"animation_mode,omitempty"`
+		ExportConfig  *composition.ExportConfig            `json:"export_config,omitempty"`
+		Selections    []activities.ManualTimelineSelection `json:"selections,omitempty"`
 	}
 	_ = c.ShouldBindJSON(&body)
 
@@ -387,11 +388,13 @@ func (h *jobHandler) reRender(c *gin.Context) {
 	renderID, err := h.jobs.StartReRender(c.Request.Context(), workflows.ReRenderInput{
 		JobID:            jobID,
 		InputKey:         status.InputKey,
+		TranscriptKey:    status.TranscriptKey,
 		StoryboardKey:    status.StoryboardKey,
 		SubtitlesASSKey:  status.SubtitlesASSKey,
 		AnimationMode:    body.AnimationMode,
 		ExpectedDuration: expDur,
 		ExportConfig:     body.ExportConfig,
+		Selections:       body.Selections,
 	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("start re-render: %v", err)})

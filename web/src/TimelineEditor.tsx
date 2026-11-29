@@ -29,7 +29,7 @@ interface TimelineEditorProps {
   scenes: SceneCard[]
   onConfirmed: () => void
   onRefineScene: (sceneID: string, refinePrompt: string) => Promise<void>
-  onReRender: () => Promise<void>
+  onReRender: (selections?: ManualTimelineSelection[]) => Promise<void>
   busyScene: string | null
   rerendering: boolean
 }
@@ -92,8 +92,27 @@ export function TimelineEditor({
   const [localError, setLocalError] = useState('')
 
   // Post-generation scene refinement
-  const [selectedSceneID, setSelectedSceneID] = useState<string | null>(null)
   const [refineText, setRefineText] = useState('')
+  const syncedScenesSigRef = useRef<string>('')
+
+  // Sync generated animated scenes into editable selections whenever scenes update from backend
+  useEffect(() => {
+    if (scenes.length === 0) return
+    const sig = scenes.map((s) => `${s.scene_id}:${s.start_sec}:${s.end_sec}:${s.display_mode}:${s.regen_count ?? 0}`).join('|')
+    if (syncedScenesSigRef.current === sig) return
+    syncedScenesSigRef.current = sig
+
+    const animated: ManualTimelineSelection[] = scenes
+      .filter((sc) => sc.display_mode !== 'presenter_only')
+      .map((sc) => ({
+        id: sc.scene_id,
+        start_sec: Number(sc.start_sec.toFixed(2)),
+        end_sec: Number(sc.end_sec.toFixed(2)),
+        display_mode: (sc.display_mode as ManualTimelineSelection['display_mode']) || 'split_screen',
+        prompt: sc.prompt || sc.description || '',
+      }))
+    setSelections(animated)
+  }, [scenes])
 
   // Cutaway Drag / Trim state
   const [dragState, setDragState] = useState<{
@@ -325,7 +344,6 @@ export function TimelineEditor({
     }
     const t = timeFromClientX(e.clientX)
     seekTo(t)
-    if (!isSelecting) return
 
     if (pendingStart === null) {
       const insideExisting = selections.some((c) => t >= c.start_sec && t <= c.end_sec)
@@ -452,31 +470,23 @@ export function TimelineEditor({
     return seg?.text || ''
   }, [transcript, currentTime])
 
-  // Live composited cutaway state at currentTime (reflects both generated scenes and manual selections!)
+  // Live composited cutaway state at currentTime (reflects both generated scene images and live cutaway edits!)
   const activeCutaway = useMemo(() => {
     if (previewMode === 'final' && stage === 'completed') return null
-    if (scenes.length > 0) {
-      const sc = scenes.find((s) => currentTime >= s.start_sec && currentTime < s.end_sec)
-      if (!sc || sc.display_mode === 'presenter_only') return null
-      return {
-        mode: sc.display_mode || 'split_screen',
-        previewUrl: sc.preview_url ? `${sc.preview_url}?v=${sc.regen_count ?? 0}` : '',
-        prompt: sc.description,
-      }
-    }
     const sel = selections.find((s) => currentTime >= s.start_sec && currentTime < s.end_sec)
     if (!sel) return null
+    const matchedScene = scenes.find(
+      (sc) => sc.scene_id === sel.id || (Math.abs(sc.start_sec - sel.start_sec) < 0.25 && sc.display_mode !== 'presenter_only'),
+    )
     return {
       mode: sel.display_mode,
-      previewUrl: '',
+      previewUrl: matchedScene?.preview_url ? `${matchedScene.preview_url}?v=${matchedScene.regen_count ?? 0}` : '',
       prompt: sel.prompt || 'AI Animation Cutaway',
     }
   }, [previewMode, stage, scenes, selections, currentTime])
 
   const hasSubtitles = Boolean(transcript && transcript.transcript.segments.length > 0)
-  const isSelecting = scenes.length === 0
   const isAwaitingConfirm = stage === 'awaiting_timeline'
-  const activeScene = scenes.find((s) => s.scene_id === selectedSceneID) || null
   const playheadPct = (currentTime / effectiveDur) * 100
   const selectedSub = selectedSubIdx !== null && transcript?.transcript.segments[selectedSubIdx] ? transcript.transcript.segments[selectedSubIdx] : null
 
@@ -577,16 +587,12 @@ export function TimelineEditor({
             <button className="btn" disabled={redoStack.length === 0} onClick={handleRedo} title="Redo">
               <Redo2 size={14} />
             </button>
-            {isSelecting && (
-              <>
-                <button className="btn" disabled={selectedSelIdx === null} onClick={splitSelectedAtPlayhead} title="Split at playhead">
-                  <Scissors size={14} /> Split
-                </button>
-                <button className="btn" onClick={() => addSelectionAt(currentTime, currentTime + 3)}>
-                  <Plus size={14} /> Add Cutaway (3s)
-                </button>
-              </>
-            )}
+            <button className="btn" disabled={selectedSelIdx === null} onClick={splitSelectedAtPlayhead} title="Split at playhead">
+              <Scissors size={14} /> Split
+            </button>
+            <button className="btn" onClick={() => addSelectionAt(currentTime, currentTime + 3)}>
+              <Plus size={14} /> Add Cutaway (3s)
+            </button>
             <div style={{ flex: 1 }} />
             <button className="btn" onClick={() => setZoom((z) => Math.max(1, Number((z - 0.5).toFixed(1))))} title="Zoom Out">
               <ZoomOut size={14} />
@@ -713,24 +719,22 @@ export function TimelineEditor({
                 )}
               </div>
 
-              {/* Track 3: AI Animation Cutaways (2-click start -> end!) */}
+              {/* Track 3: AI Animation Cutaways (2-click start -> end, always editable!) */}
               <div className="nle-track-label">
                 <span>Track 3 · AI Animation Cutaways</span>
                 <span style={{ color: pendingStart !== null ? '#c084fc' : undefined }}>
-                  {isSelecting
-                    ? pendingStart !== null
-                      ? `Start set at ${pendingStart.toFixed(1)}s — click Track 3 again for End time`
-                      : selections.length === 0
-                        ? 'Click start & click end on track to add animation'
-                        : `${selections.length} selected`
-                    : `${scenes.length} scenes`}
+                  {pendingStart !== null
+                    ? `Start set at ${pendingStart.toFixed(1)}s — click Track 3 again for End time`
+                    : selections.length === 0
+                      ? 'Click start & click end on track to add animation'
+                      : `${selections.length} blue cutaway${selections.length === 1 ? '' : 's'} (click empty space to add more)`}
                 </span>
               </div>
               <div
                 className="nle-track"
                 onClick={handleTrack3Click}
                 onMouseMove={(e) => {
-                  if (pendingStart !== null && isSelecting) {
+                  if (pendingStart !== null) {
                     setHoverTime(timeFromClientX(e.clientX))
                   }
                 }}
@@ -762,93 +766,68 @@ export function TimelineEditor({
                     />
                   )
                 })()}
-                {isSelecting
-                  ? selections.map((sel, idx) => {
-                      const left = (sel.start_sec / effectiveDur) * 100
-                      const width = Math.max(2.5, ((sel.end_sec - sel.start_sec) / effectiveDur) * 100)
-                      return (
-                        <div
-                          key={sel.id || idx}
-                          className={`nle-clip ${selectedSelIdx === idx ? 'selected' : ''}`}
-                          style={{
-                            left: `${left}%`,
-                            width: `${width}%`,
-                            background: MODE_COLORS[sel.display_mode] || '#4f46e5',
-                          }}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setSelectedSelIdx(idx)
-                            setSelectedSubIdx(null)
-                            seekTo(sel.start_sec)
-                          }}
-                          onMouseDown={(e) => {
-                            e.stopPropagation()
-                            setSelectedSelIdx(idx)
-                            setDragState({
-                              idx,
-                              kind: 'move',
-                              startX: e.clientX,
-                              origStart: sel.start_sec,
-                              origEnd: sel.end_sec,
-                            })
-                          }}
-                        >
-                          <div
-                            className="nle-trim-handle left"
-                            onMouseDown={(e) => {
-                              e.stopPropagation()
-                              setDragState({
-                                idx,
-                                kind: 'trim-left',
-                                startX: e.clientX,
-                                origStart: sel.start_sec,
-                                origEnd: sel.end_sec,
-                              })
-                            }}
-                          />
-                          <span style={{ padding: '0 4px', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {sel.prompt || sel.display_mode}
-                          </span>
-                          <div
-                            className="nle-trim-handle right"
-                            onMouseDown={(e) => {
-                              e.stopPropagation()
-                              setDragState({
-                                idx,
-                                kind: 'trim-right',
-                                startX: e.clientX,
-                                origStart: sel.start_sec,
-                                origEnd: sel.end_sec,
-                              })
-                            }}
-                          />
-                        </div>
-                      )
-                    })
-                  : scenes.map((sc) => {
-                      const left = (sc.start_sec / effectiveDur) * 100
-                      const width = Math.max(2, ((sc.end_sec - sc.start_sec) / effectiveDur) * 100)
-                      const mode = sc.display_mode || 'split_screen'
-                      return (
-                        <div
-                          key={sc.scene_id}
-                          className={`nle-clip ${selectedSceneID === sc.scene_id ? 'selected' : ''}`}
-                          style={{
-                            left: `${left}%`,
-                            width: `${width}%`,
-                            background: MODE_COLORS[mode] || '#4f46e5',
-                            cursor: 'pointer',
-                          }}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setSelectedSceneID(sc.scene_id)
-                            seekTo(sc.start_sec)
-                          }}
-                        >
-                          #{sc.index} {mode === 'presenter_only' ? 'Raw' : mode}
-                        </div>
-                      )
-                    })}
+                {selections.map((sel, idx) => {
+                  const left = (sel.start_sec / effectiveDur) * 100
+                  const width = Math.max(2.5, ((sel.end_sec - sel.start_sec) / effectiveDur) * 100)
+                  return (
+                    <div
+                      key={sel.id || idx}
+                      className={`nle-clip ${selectedSelIdx === idx ? 'selected' : ''}`}
+                      style={{
+                        left: `${left}%`,
+                        width: `${width}%`,
+                        background: MODE_COLORS[sel.display_mode] || '#2563eb',
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setSelectedSelIdx(idx)
+                        setSelectedSubIdx(null)
+                        seekTo(sel.start_sec)
+                      }}
+                      onMouseDown={(e) => {
+                        e.stopPropagation()
+                        setSelectedSelIdx(idx)
+                        setDragState({
+                          idx,
+                          kind: 'move',
+                          startX: e.clientX,
+                          origStart: sel.start_sec,
+                          origEnd: sel.end_sec,
+                        })
+                      }}
+                    >
+                      <div
+                        className="nle-trim-handle left"
+                        onMouseDown={(e) => {
+                          e.stopPropagation()
+                          setDragState({
+                            idx,
+                            kind: 'trim-left',
+                            startX: e.clientX,
+                            origStart: sel.start_sec,
+                            origEnd: sel.end_sec,
+                          })
+                        }}
+                      />
+                      <span style={{ padding: '0 4px', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {sel.prompt || sel.display_mode}
+                      </span>
+                      <div
+                        className="nle-trim-handle right"
+                        onMouseDown={(e) => {
+                          e.stopPropagation()
+                          setDragState({
+                            idx,
+                            kind: 'trim-right',
+                            startX: e.clientX,
+                            origStart: sel.start_sec,
+                            origEnd: sel.end_sec,
+                          })
+                        }}
+                      />
+                    </div>
+                  )
+                })}
               </div>
 
               {/* Global Draggable Playhead Cursor */}
@@ -892,78 +871,98 @@ export function TimelineEditor({
             </div>
           )}
 
-          {/* Selection Inspector & Generate CTA (appears right after 2nd click!) */}
-          {isSelecting && (
-            <div style={{ background: 'var(--surface-2)', padding: 12, borderRadius: 10, border: '1px solid var(--border)', display: 'grid', gap: 10 }}>
-              {selectedSelIdx !== null && selections[selectedSelIdx] && (
-                <div style={{ display: 'grid', gap: 8 }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '95px 95px 1fr auto', gap: 8, alignItems: 'end' }}>
-                    <label className="muted">
-                      Start (s)
-                      <input
-                        className="input"
-                        style={{ width: '100%', marginTop: 4 }}
-                        type="number"
-                        step="0.2"
-                        min={0}
-                        max={effectiveDur}
-                        value={selections[selectedSelIdx].start_sec}
-                        onChange={(e) => updateSelection(selectedSelIdx, { start_sec: Number(e.target.value) })}
-                      />
-                    </label>
-                    <label className="muted">
-                      End (s)
-                      <input
-                        className="input"
-                        style={{ width: '100%', marginTop: 4 }}
-                        type="number"
-                        step="0.2"
-                        min={0.5}
-                        max={effectiveDur}
-                        value={selections[selectedSelIdx].end_sec}
-                        onChange={(e) => updateSelection(selectedSelIdx, { end_sec: Number(e.target.value) })}
-                      />
-                    </label>
-                    <label className="muted">
-                      Display Mode
-                      <select
-                        className="select"
-                        style={{ width: '100%', marginTop: 4 }}
-                        value={selections[selectedSelIdx].display_mode}
-                        onChange={(e) =>
-                          updateSelection(selectedSelIdx, {
-                            display_mode: e.target.value as ManualTimelineSelection['display_mode'],
-                          })
-                        }
-                      >
-                        <option value="split_screen">Split Screen</option>
-                        <option value="full_animation">Full Animation</option>
-                        <option value="picture_in_picture">Picture-in-Picture</option>
-                      </select>
-                    </label>
-                    <button className="btn btn-danger" onClick={() => removeSelection(selectedSelIdx)}>
-                      <Trash2 size={14} />
+          {/* Unified Cutaway Inspector & Generate / Re-render CTA */}
+          <div style={{ background: 'var(--surface-2)', padding: 12, borderRadius: 10, border: '1px solid var(--border)', display: 'grid', gap: 10 }}>
+            {selectedSelIdx !== null && selections[selectedSelIdx] && (
+              <div style={{ display: 'grid', gap: 8 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '95px 95px 1fr auto', gap: 8, alignItems: 'end' }}>
+                  <label className="muted">
+                    Start (s)
+                    <input
+                      className="input"
+                      style={{ width: '100%', marginTop: 4 }}
+                      type="number"
+                      step="0.2"
+                      min={0}
+                      max={effectiveDur}
+                      value={selections[selectedSelIdx].start_sec}
+                      onChange={(e) => updateSelection(selectedSelIdx, { start_sec: Number(e.target.value) })}
+                    />
+                  </label>
+                  <label className="muted">
+                    End (s)
+                    <input
+                      className="input"
+                      style={{ width: '100%', marginTop: 4 }}
+                      type="number"
+                      step="0.2"
+                      min={0.5}
+                      max={effectiveDur}
+                      value={selections[selectedSelIdx].end_sec}
+                      onChange={(e) => updateSelection(selectedSelIdx, { end_sec: Number(e.target.value) })}
+                    />
+                  </label>
+                  <label className="muted">
+                    Display Mode
+                    <select
+                      className="select"
+                      style={{ width: '100%', marginTop: 4 }}
+                      value={selections[selectedSelIdx].display_mode}
+                      onChange={(e) =>
+                        updateSelection(selectedSelIdx, {
+                          display_mode: e.target.value as ManualTimelineSelection['display_mode'],
+                        })
+                      }
+                    >
+                      <option value="split_screen">Split Screen</option>
+                      <option value="full_animation">Full Animation</option>
+                      <option value="picture_in_picture">Picture-in-Picture</option>
+                    </select>
+                  </label>
+                  <button className="btn btn-danger" onClick={() => removeSelection(selectedSelIdx)}>
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+
+                <input
+                  className="input"
+                  autoFocus
+                  placeholder="Optional prompt for AI animation in this range (e.g. 'monkey Prince Dubey wearing sunglasses')..."
+                  value={selections[selectedSelIdx].prompt}
+                  onChange={(e) => updateSelection(selectedSelIdx, { prompt: e.target.value })}
+                />
+
+                {scenes.some((sc) => sc.scene_id === selections[selectedSelIdx].id) && (
+                  <div className="row" style={{ gap: 8 }}>
+                    <input
+                      className="input"
+                      style={{ flex: 1 }}
+                      placeholder="Follow-up prompt to refine this generated image..."
+                      value={refineText}
+                      onChange={(e) => setRefineText(e.target.value)}
+                    />
+                    <button
+                      className="btn"
+                      disabled={busyScene === selections[selectedSelIdx].id || !refineText.trim()}
+                      onClick={async () => {
+                        await onRefineScene(selections[selectedSelIdx].id!, refineText.trim())
+                        setRefineText('')
+                      }}
+                    >
+                      <Wand2 size={14} /> {busyScene === selections[selectedSelIdx].id ? 'Updating...' : 'Apply & Regenerate'}
                     </button>
                   </div>
+                )}
+              </div>
+            )}
 
-                  <input
-                    className="input"
-                    autoFocus
-                    placeholder="Optional prompt for AI animation in this range (e.g. 'monkey Prince Dubey wearing sunglasses')..."
-                    value={selections[selectedSelIdx].prompt}
-                    onChange={(e) => updateSelection(selectedSelIdx, { prompt: e.target.value })}
-                  />
-                </div>
-              )}
-
-              <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                <span className="muted">
-                  {pendingStart !== null
-                    ? `Start marked at ${pendingStart.toFixed(1)}s — click Track 3 again to set End time.`
-                    : isAwaitingConfirm
-                      ? '1st click on Track 3 = Start, 2nd click = End + Prompt. Then click Generate.'
-                      : 'Waiting for subtitle generation to finish before generating cutaways...'}
-                </span>
+            <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+              <span className="muted">
+                {pendingStart !== null
+                  ? `Start marked at ${pendingStart.toFixed(1)}s — click Track 3 again to set End time.`
+                  : '1st click on Track 3 = Start, 2nd click = End + Prompt. Add multiple blue clips anywhere.'}
+              </span>
+              {scenes.length === 0 ? (
                 <button
                   className="btn btn-primary"
                   disabled={!isAwaitingConfirm || confirming}
@@ -974,44 +973,17 @@ export function TimelineEditor({
                     ? 'Generating...'
                     : `Generate ${selections.length} Clip${selections.length === 1 ? '' : 's'} & Render`}
                 </button>
-              </div>
-            </div>
-          )}
-
-          {/* Post-generation Prompt Refinement */}
-          {!isSelecting && activeScene && (
-            <div style={{ background: 'var(--surface-2)', padding: 12, borderRadius: 10, border: '1px solid var(--border)', display: 'grid', gap: 8 }}>
-              <div className="row">
-                <strong style={{ fontSize: 13 }}>
-                  Scene #{activeScene.index} ({activeScene.start_sec.toFixed(1)}s–{activeScene.end_sec.toFixed(1)}s · {activeScene.display_mode || 'split_screen'})
-                </strong>
-                <button className="btn btn-primary" disabled={rerendering} onClick={onReRender}>
-                  <RefreshCw size={14} /> {rerendering ? 'Re-rendering...' : 'Re-render Final Video'}
+              ) : (
+                <button
+                  className="btn btn-primary"
+                  disabled={rerendering}
+                  onClick={() => onReRender(selections)}
+                >
+                  <RefreshCw size={14} /> {rerendering ? 'Re-rendering...' : `Apply ${selections.length} Cutaway${selections.length === 1 ? '' : 's'} & Re-render`}
                 </button>
-              </div>
-              {activeScene.display_mode !== 'presenter_only' && (
-                <div className="row" style={{ gap: 8 }}>
-                  <input
-                    className="input"
-                    style={{ flex: 1 }}
-                    placeholder="Follow-up prompt for this clip (e.g. 'make the monkey wear sunglasses')..."
-                    value={refineText}
-                    onChange={(e) => setRefineText(e.target.value)}
-                  />
-                  <button
-                    className="btn"
-                    disabled={busyScene === activeScene.scene_id || !refineText.trim()}
-                    onClick={async () => {
-                      await onRefineScene(activeScene.scene_id, refineText.trim())
-                      setRefineText('')
-                    }}
-                  >
-                    <Wand2 size={14} /> {busyScene === activeScene.scene_id ? 'Updating...' : 'Apply & Regenerate'}
-                  </button>
-                </div>
               )}
             </div>
-          )}
+          </div>
         </div>
       </div>
     </div>
