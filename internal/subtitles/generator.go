@@ -98,6 +98,25 @@ func GenerateTrack(transcript *asr.TranscribeResponse, style StyleConfig) (*Trac
 		flush()
 	}
 
+	// Hold each subtitle cue on screen until the next cue starts (for gaps <= 1.5s)
+	// so subtitles never vanish abruptly between spoken words.
+	const maxHoldGapSec = 1.5
+	const minCueDurSec = 0.8
+	for i := range cues {
+		if cues[i].End-cues[i].Start < minCueDurSec {
+			cues[i].End = cues[i].Start + minCueDurSec
+		}
+		if i < len(cues)-1 {
+			nextStart := cues[i+1].Start
+			gap := nextStart - cues[i].End
+			if gap > 0 && gap <= maxHoldGapSec {
+				cues[i].End = nextStart
+			} else if cues[i].End > nextStart {
+				cues[i].End = nextStart
+			}
+		}
+	}
+
 	return &Track{
 		Style: style,
 		Cues:  cues,
