@@ -102,7 +102,7 @@ func main() {
 		Storage:        st,
 		ImageGen:       imgProvider,
 		LLM:            llmProvider,
-		MaxConcurrency: 3,
+		MaxConcurrency: 5,
 	}
 
 	videoProvider, err := videogen.NewWithFallback(cfg.AI)

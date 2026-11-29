@@ -55,9 +55,15 @@ func (a *SubtitleActivities) GenerateSubtitles(ctx context.Context, input Subtit
 		style = *input.Style
 	}
 
-	track, err := subtitles.GenerateTrack(doc.Transcript, style)
-	if err != nil {
-		return nil, fmt.Errorf("generate subtitle track: %w", err)
+	var track *subtitles.Track
+	if doc.Transcript == nil || len(doc.Transcript.Segments) == 0 {
+		// Graceful empty track for silent / music-only videos instead of failing the workflow.
+		track = &subtitles.Track{Style: style, Cues: []subtitles.Cue{}}
+	} else {
+		track, err = subtitles.GenerateTrack(doc.Transcript, style)
+		if err != nil {
+			return nil, fmt.Errorf("generate subtitle track: %w", err)
+		}
 	}
 
 	jsonBytes, err := json.Marshal(track)

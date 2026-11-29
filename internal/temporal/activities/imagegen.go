@@ -52,9 +52,25 @@ func (a *ImageActivities) GenerateCharacterRefs(ctx context.Context, input Image
 		return nil, temporal.NewNonRetryableApplicationError("imagegen provider not configured", "ConfigError", nil)
 	}
 
+	// OpenAI gpt-image-* does not accept ReferenceURLs; skip separate char-sheet generation (~50s saved).
+	if strings.Contains(strings.ToLower(a.ImageGen.Name()), "openai") {
+		return &ImageGenOutput{StoryboardKey: input.StoryboardKey}, nil
+	}
+
 	doc, err := a.loadStoryboard(ctx, input.StoryboardKey)
 	if err != nil {
 		return nil, err
+	}
+
+	hasAnimated := false
+	for _, sc := range doc.Storyboard.Scenes {
+		if sc.DisplayMode != story.DisplayPresenterOnly {
+			hasAnimated = true
+			break
+		}
+	}
+	if !hasAnimated {
+		return &ImageGenOutput{StoryboardKey: input.StoryboardKey}, nil
 	}
 
 	chars := doc.Storyboard.CharacterBible
@@ -139,9 +155,25 @@ func (a *ImageActivities) GenerateSceneImages(ctx context.Context, input ImageGe
 		return nil, temporal.NewNonRetryableApplicationError("imagegen provider not configured", "ConfigError", nil)
 	}
 
+	// OpenAI gpt-image-* does not accept ReferenceURLs; skip separate char-sheet generation (~50s saved).
+	if strings.Contains(strings.ToLower(a.ImageGen.Name()), "openai") {
+		return &ImageGenOutput{StoryboardKey: input.StoryboardKey}, nil
+	}
+
 	doc, err := a.loadStoryboard(ctx, input.StoryboardKey)
 	if err != nil {
 		return nil, err
+	}
+
+	hasAnimated := false
+	for _, sc := range doc.Storyboard.Scenes {
+		if sc.DisplayMode != story.DisplayPresenterOnly {
+			hasAnimated = true
+			break
+		}
+	}
+	if !hasAnimated {
+		return &ImageGenOutput{StoryboardKey: input.StoryboardKey}, nil
 	}
 
 	scenes := doc.Storyboard.Scenes

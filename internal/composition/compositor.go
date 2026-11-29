@@ -85,7 +85,7 @@ func (c *FFmpegCompositor) Compose(ctx context.Context, req ComposeRequest) erro
 		"-map", "[vout]",
 		"-map", "0:a?",
 		"-c:v", "libx264",
-		"-preset", "medium",
+		"-preset", "fast",
 		"-crf", fmt.Sprintf("%d", crf),
 		"-r", fmt.Sprintf("%d", fps),
 		"-pix_fmt", "yuv420p",
